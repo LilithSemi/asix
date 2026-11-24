@@ -9,6 +9,7 @@
 #     ip = myIp;                  # Derivation with RTL + synthesis/PnR scripts
 #     topCell = "MySoC";
 #     pdk = gf180mcu-pdk;
+#     fab = asix.fabs.wafer-space.gf180mcuD;   # optional, adds seal ring and ID cell
 #     clockPeriodNs = 20;
 #     # Optional hierarchical hardening
 #     macros = [ "Core" "Cache" ];
@@ -38,11 +39,14 @@ lib.extendMkDerivation {
     "topCell"
     "pdk"
     "cellLib"
+    "libCorner"
+    "techLef"
     "clockPeriodNs"
     "coreUtilization"
     "macros"
     "macroUtilization"
     "macroHaloUm"
+    "fab"
     "fabSlot"
     "dieWidthUm"
     "dieHeightUm"
@@ -60,11 +64,14 @@ lib.extendMkDerivation {
       topCell ? "top",
       pdk,
       cellLib ? pdk.cellLib or "default",
+      libCorner ? pdk.libCorner or "",
+      techLef ? pdk.techLef or "",
       clockPeriodNs ? 20,
       coreUtilization ? 0.5,
       macros ? [ ],
       macroUtilization ? 0.6,
       macroHaloUm ? 10,
+      fab ? null,
       fabSlot ? null,
       dieWidthUm ? null,
       dieHeightUm ? null,
@@ -79,18 +86,47 @@ lib.extendMkDerivation {
     assert lib.assertMsg (
       coreUtilization > 0.0 && coreUtilization <= 1.0
     ) "mkTapeout: coreUtilization must be in (0, 1]";
+    assert lib.assertMsg (fabSlot == null || fab != null) "mkTapeout: fabSlot needs fab";
+    assert lib.assertMsg (
+      fab == null || fab.pdkVariant == pdk.variant
+    ) "mkTapeout: fab ${fab.name} needs PDK ${fab.pdkVariant}, not ${pdk.variant}";
+    assert lib.assertMsg (
+      fabSlot == null || fab.slots ? ${fabSlot}
+    ) "mkTapeout: fab ${fab.name} has no slot ${toString fabSlot}";
 
     let
       isHierarchical = macros != [ ];
 
       pdkPath = "${pdk}/${pdk.pdkPath or ""}";
       libsRef = "${pdkPath}/libs.ref/${cellLib}";
+      resolveLib = ''
+        LIB_FILE=$(find ${libsRef}/lib -name '*__${libCorner}.lib' -print -quit)
+        if [ -z "$LIB_FILE" ]; then
+          echo "mkTapeout: no liberty for corner '${libCorner}' in ${libsRef}/lib" >&2
+          exit 1
+        fi
+      '';
+      resolveTechLef = ''
+        TECH_LEF="${libsRef}/${techLef}"
+        if [ ! -f "$TECH_LEF" ]; then
+          echo "mkTapeout: tech LEF '${techLef}' not found in ${libsRef}" >&2
+          exit 1
+        fi
+      '';
+      exportLibDirs = ''
+        export LIB_CORNER="${libCorner}"
+        ${lib.optionalString ((pdk.ioLib or null) != null) ''
+          export IO_DIR="${pdkPath}/libs.ref/${pdk.ioLib}" IO_LIB_NAME="${pdk.ioLib}"
+        ''}
+        ${lib.optionalString ((pdk.sramLib or null) != null) ''
+          export SRAM_DIR="${pdkPath}/libs.ref/${pdk.sramLib}" SRAM_LIB_NAME="${pdk.sramLib}"
+        ''}
+      '';
 
       # Resolve die dimensions from fab slot or explicit values
-      fab = pdk.fab or { };
-      slotDims =
-        if fabSlot != null && fab ? slots && fab.slots ? ${fabSlot} then fab.slots.${fabSlot} else null;
-      sealRingWidth = if fab ? sealRing then fab.sealRing.width or 0 else 0;
+      fabRules = if fab == null then { } else fab;
+      slotDims = if fabSlot != null then fab.slots.${fabSlot} else null;
+      sealRingWidth = fabRules.sealRing.width or 0;
       effectiveDieWidthUm =
         if dieWidthUm != null then
           dieWidthUm
@@ -136,11 +172,9 @@ lib.extendMkDerivation {
           buildPhase = ''
             runHook preBuild
 
-            LIB_FILE=$(find ${libsRef}/lib -name '*tt*' -name '*.lib' -print -quit 2>/dev/null)
-            if [ -z "$LIB_FILE" ]; then
-              LIB_FILE=$(find ${libsRef}/lib -name '*.lib' -print -quit)
-            fi
-            TECH_LEF=$(find ${libsRef}/lef -name '*tech*.lef' -o -name '*.tlef' | head -1)
+            ${resolveLib}
+            ${exportLibDirs}
+            ${resolveTechLef}
 
             echo "=== Synthesizing macro: ${macroModule} ==="
             if [ -f "${ip}/macros/${macroModule}_synth.tcl" ]; then
@@ -199,10 +233,8 @@ lib.extendMkDerivation {
         buildPhase = ''
           runHook preBuild
 
-          LIB_FILE=$(find ${libsRef}/lib -name '*tt*' -name '*.lib' -print -quit 2>/dev/null)
-          if [ -z "$LIB_FILE" ]; then
-            LIB_FILE=$(find ${libsRef}/lib -name '*.lib' -print -quit)
-          fi
+          ${resolveLib}
+          ${exportLibDirs}
 
           SV_FILE=$(find ${ip}/rtl -name '*.sv' -print -quit 2>/dev/null || find ${ip} -name '*.sv' -print -quit)
           export SV_FILE LIB_FILE
@@ -239,11 +271,9 @@ lib.extendMkDerivation {
         buildPhase = ''
           runHook preBuild
 
-          LIB_FILE=$(find ${libsRef}/lib -name '*tt*' -name '*.lib' -print -quit 2>/dev/null)
-          if [ -z "$LIB_FILE" ]; then
-            LIB_FILE=$(find ${libsRef}/lib -name '*.lib' -print -quit)
-          fi
-          TECH_LEF=$(find ${libsRef}/lef -name '*tech*.lef' -o -name '*.tlef' | head -1)
+          ${resolveLib}
+          ${exportLibDirs}
+          ${resolveTechLef}
 
           ${lib.optionalString isHierarchical (
             lib.concatMapStringsSep "\n" (mod: ''
@@ -299,11 +329,14 @@ lib.extendMkDerivation {
       "topCell"
       "pdk"
       "cellLib"
+      "libCorner"
+      "techLef"
       "clockPeriodNs"
       "coreUtilization"
       "macros"
       "macroUtilization"
       "macroHaloUm"
+      "fab"
       "fabSlot"
       "dieWidthUm"
       "dieHeightUm"
@@ -313,6 +346,7 @@ lib.extendMkDerivation {
       "analogGdsPaths"
     ]
     // {
+      inherit name;
       dontUnpack = true;
       dontConfigure = true;
 
@@ -334,7 +368,8 @@ lib.extendMkDerivation {
             '') macros}
           ''}
 
-          TECH_LEF=$(find ${libsRef}/lef -name '*tech*.lef' -o -name '*.tlef' | head -1)
+          ${resolveTechLef}
+          ${exportLibDirs}
 
           CELL_GDS_DIR="${libsRef}/gds" \
           ${lib.optionalString isHierarchical ''MACRO_GDS_DIR="macro_gds"''} \
@@ -346,7 +381,11 @@ lib.extendMkDerivation {
           LAYER_MAP="${lefGdsMapFile}" \
           QT_QPA_PLATFORM=offscreen \
           klayout -b -r ${./scripts/def2gds.py} \
-            2>&1 | tee klayout.log || true
+            2>&1 | tee klayout.log || {
+            DEF2GDS_STATUS=''${PIPESTATUS[0]}
+            echo "FAIL: def2gds exited with status $DEF2GDS_STATUS"
+            exit 1
+          }
 
           if [ -f "${topCell}.gds" ]; then
             echo "=== Stamp Nix store path ==="
@@ -359,21 +398,28 @@ lib.extendMkDerivation {
             klayout -b -r ${./scripts/stamp_text.py} \
               2>&1 | tee -a klayout.log
 
-            ${lib.optionalString (effectiveDieWidthUm != null && effectiveDieHeightUm != null) ''
-              echo "=== Fab finalize ==="
+            ${lib.optionalString
+              (fab != null && effectiveDieWidthUm != null && effectiveDieHeightUm != null)
+              ''
+                echo "=== Fab finalize ==="
 
-              GDS_FILE="${topCell}.gds" \
-              TOP_CELL="${topCell}" \
-              DIE_W_UM="${toString effectiveDieWidthUm}" \
-              DIE_H_UM="${toString effectiveDieHeightUm}" \
-              ${lib.optionalString (fab ? sealRing) ''SEAL_LAYER="${toString fab.sealRing.layer}"''} \
-              ${lib.optionalString (fab ? sealRing) ''SEAL_DATATYPE="${toString fab.sealRing.datatype}"''} \
-              ${lib.optionalString (fab ? sealRing) ''SEAL_WIDTH_UM="${toString fab.sealRing.width}"''} \
-              ${lib.optionalString (fab ? idCell) ''ID_CELL="${fab.idCell}"''} \
-              QT_QPA_PLATFORM=offscreen \
-              klayout -b -r ${./scripts/fab_finalize.py} \
-                2>&1 | tee -a klayout.log
-            ''}
+                GDS_FILE="${topCell}.gds" \
+                TOP_CELL="${topCell}" \
+                DIE_W_UM="${toString effectiveDieWidthUm}" \
+                DIE_H_UM="${toString effectiveDieHeightUm}" \
+                ${lib.optionalString (fabRules ? sealRing) ''SEAL_LAYER="${toString fabRules.sealRing.layer}"''} \
+                ${
+                  lib.optionalString (fabRules ? sealRing) ''SEAL_DATATYPE="${toString fabRules.sealRing.datatype}"''
+                } \
+                ${
+                  lib.optionalString (fabRules ? sealRing) ''SEAL_WIDTH_UM="${toString fabRules.sealRing.width}"''
+                } \
+                ${lib.optionalString (fabRules ? idCell) ''ID_CELL="${fabRules.idCell}"''} \
+                QT_QPA_PLATFORM=offscreen \
+                klayout -b -r ${./scripts/fab_finalize.py} \
+                  2>&1 | tee -a klayout.log
+              ''
+            }
 
             ${lib.optionalString (analogGdsPaths != [ ]) ''
               echo "=== Merge analog GDS ==="
@@ -431,6 +477,9 @@ lib.extendMkDerivation {
           ip
           pdk
           cellLib
+          libCorner
+          techLef
+          fab
           topCell
           clockPeriodNs
           coreUtilization

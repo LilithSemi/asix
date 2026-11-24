@@ -58,19 +58,17 @@ lib.extendMkDerivation {
 
     let
       pdk = tapeout.pdk;
-      inherit (pdk) pdkName pdkPath;
+      inherit (pdk) pdkPath drcVariant;
+      fab = tapeout.fab or null;
       cellLib = tapeout.cellLib or pdk.cellLib;
-      fullPdkPath = "${pdk}/${pdkPath}";
-      pvPath = "${fullPdkPath}/pv";
-      drcVariant =
-        if pdk ? fab && pdk.fab ? drcVariant then
-          pdk.fab.drcVariant
-        else if pdkName == "gf180mcu" then
-          "D"
-        else if pdkName == "sky130" then
-          "sky130A"
-        else
-          "default";
+      pdkRoot = "${pdk}/${pdkPath}";
+      fullPdkPath = pdkRoot;
+      techPath = p: if p == null then null else "${pdkRoot}/${p}";
+      drcDeck = techPath pdk.tech.klayoutDrcDeck;
+      drcScript = techPath pdk.tech.klayoutDrc;
+      drcOptions = lib.concatStringsSep " " (
+        lib.mapAttrsToList (k: v: "-rd ${k}=${v}") pdk.klayoutDrcOptions
+      );
     in
     builtins.removeAttrs args [
       "tapeout"
@@ -82,6 +80,7 @@ lib.extendMkDerivation {
       "gatingDrc"
     ]
     // {
+      inherit name;
       dontUnpack = true;
 
       nativeBuildInputs = (args.nativeBuildInputs or [ ]) ++ [
@@ -173,75 +172,78 @@ lib.extendMkDerivation {
         fi
 
         # ---- Step 3: Fab precheck DRC ----
-        echo "--- Step 3: Fab precheck DRC (${pdkName}) ---"
-        FAB_DRC="${pvPath}/klayout/drc/${pdkName}.drc"
+        ${lib.optionalString (drcDeck != null) ''
+          echo "--- Step 3: KLayout DRC deck (${pdk.variant}) ---"
+          FAB_DRC="${toString drcDeck}"
 
-        if [ -f "$FAB_DRC" ]; then
-          mkdir -p drc_output
+          if [ -f "$FAB_DRC" ]; then
+            mkdir -p drc_output
 
-          QT_QPA_PLATFORM=offscreen klayout -b -zz \
-            -r "$FAB_DRC" \
-            -rd input="$GDS" \
-            -rd report=drc_output/fab_drc.xml \
-            -rd feol=true \
-            -rd beol=true \
-            -rd offgrid=true \
-            -rd conn_drc=true \
-            -rd wedge=true \
-            -rd run_mode=deep \
-            -rd metal_top=11K \
-            -rd metal_level=5LM \
-            -rd mim_option=B \
-            -rd thr=$NIX_BUILD_CORES \
-            2>&1 | tee drc.log || true
+            QT_QPA_PLATFORM=offscreen klayout -b -zz \
+              -r "$FAB_DRC" \
+              -rd input="$GDS" \
+              -rd topcell=${topCell} \
+              -rd top_cell=${topCell} \
+              -rd report=drc_output/fab_drc.xml \
+              ${drcOptions} \
+              -rd thr=$NIX_BUILD_CORES \
+              2>&1 | tee drc.log || {
+              KLAYOUT_STATUS=''${PIPESTATUS[0]}
+              echo "FAIL: KLayout DRC exited with status $KLAYOUT_STATUS"
+              exit 1
+            }
 
-          if [ -f "drc_output/fab_drc.xml" ]; then
-            FAB_VIOLATIONS=$(grep -c "<value>" drc_output/fab_drc.xml 2>/dev/null || echo "0")
-            echo "Fab precheck DRC violations: $FAB_VIOLATIONS"
-            if [ "$FAB_VIOLATIONS" = "0" ]; then
-              echo "PASS: Fab precheck DRC clean"
+            if [ -f "drc_output/fab_drc.xml" ]; then
+              FAB_VIOLATIONS=$(grep -c "<value>" drc_output/fab_drc.xml 2>/dev/null || echo "0")
+              echo "Fab precheck DRC violations: $FAB_VIOLATIONS"
+              if [ "$FAB_VIOLATIONS" = "0" ]; then
+                echo "PASS: Fab precheck DRC clean"
+              else
+                echo "FAIL: $FAB_VIOLATIONS fab DRC violations"
+                ${lib.optionalString gatingDrc "exit 1"}
+              fi
             else
-              echo "FAIL: $FAB_VIOLATIONS fab DRC violations"
-              ${lib.optionalString gatingDrc "exit 1"}
+              echo "PASS: Fab DRC produced no report (no violations)"
             fi
           else
-            echo "PASS: Fab DRC produced no report (no violations)"
+            echo "NOTE: Fab DRC runset not found at $FAB_DRC, skipping"
           fi
-        else
-          echo "NOTE: Fab DRC runset not found at $FAB_DRC, skipping"
-        fi
+        ''}
 
         # ---- Step 3b: Detailed DRC (informational) ----
-        echo "--- Step 3b: Detailed DRC report (informational) ---"
-        DRC_SCRIPT="${pvPath}/klayout/drc/run_drc.py"
+        ${lib.optionalString (drcScript != null) ''
+          echo "--- Step 3b: Detailed DRC report (informational) ---"
+          DRC_SCRIPT="${toString drcScript}"
 
-        if [ -f "$DRC_SCRIPT" ]; then
-          QT_QPA_PLATFORM=offscreen python3 "$DRC_SCRIPT" \
-            --path="$GDS" \
-            --topcell=${topCell} \
-            --variant=${drcVariant} \
-            --run_dir=drc_output \
-            --no_feol \
-            --run_mode=deep \
-            --thr=$NIX_BUILD_CORES \
-            --mp=$NIX_BUILD_CORES \
-            ${lib.concatMapStringsSep " " (t: "--table=${t}") drcTables} \
-            2>&1 | tee -a drc.log || true
+          if [ -f "$DRC_SCRIPT" ]; then
+            QT_QPA_PLATFORM=offscreen python3 "$DRC_SCRIPT" \
+              --path="$GDS" \
+              --topcell=${topCell} \
+              --variant=${drcVariant} \
+              --run_dir=drc_output \
+              --no_feol \
+              --run_mode=deep \
+              --thr=$NIX_BUILD_CORES \
+              --mp=$NIX_BUILD_CORES \
+              ${lib.concatMapStringsSep " " (t: "--table=${t}") drcTables} \
+              2>&1 | tee -a drc.log || true
 
-          VIOLATION_FILES=$(find drc_output -name "*.lyrdb" 2>/dev/null)
-          if [ -n "$VIOLATION_FILES" ]; then
-            VIOLATIONS=$(grep -c "<value>" $VIOLATION_FILES 2>/dev/null || echo "0")
-            echo "Detailed DRC violations (informational): $VIOLATIONS"
+            VIOLATION_FILES=$(find drc_output -name "*.lyrdb" 2>/dev/null)
+            if [ -n "$VIOLATION_FILES" ]; then
+              VIOLATIONS=$(grep -c "<value>" $VIOLATION_FILES 2>/dev/null || echo "0")
+              echo "Detailed DRC violations (informational): $VIOLATIONS"
+            fi
           fi
-        fi
+        ''}
 
         # ---- Step 4: Verilog to SPICE conversion ----
         ${lib.optionalString enableLvs ''
           echo "--- Step 4: Verilog to SPICE conversion ---"
           if [ -f "$NETLIST" ]; then
-            CELL_LIB=$(find ${fullPdkPath}/libs.ref/${cellLib}/lib -name '*tt*' -name '*.lib' -print -quit 2>/dev/null)
+            CELL_LIB=$(find ${fullPdkPath}/libs.ref/${cellLib}/lib -name '*__${tapeout.libCorner}.lib' -print -quit)
             if [ -z "$CELL_LIB" ]; then
-              CELL_LIB=$(find ${fullPdkPath}/libs.ref/${cellLib}/lib -name '*.lib' -print -quit)
+              echo "mkVerify: no liberty for corner '${tapeout.libCorner}'" >&2
+              exit 1
             fi
             CELL_SPICE="${fullPdkPath}/libs.ref/${cellLib}/spice"
 
@@ -322,7 +324,12 @@ lib.extendMkDerivation {
       '';
 
       passthru = {
-        inherit tapeout pdk topCell;
+        inherit
+          tapeout
+          pdk
+          topCell
+          fab
+          ;
       }
       // (args.passthru or { });
     };

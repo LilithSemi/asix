@@ -1,61 +1,76 @@
 {
   lib,
   stdenvNoCC,
-  fetchFromGitHub,
+  fetchurl,
+  zstd,
   cellLib ? "sky130_fd_sc_hd",
   siteName ? "unithd",
+  libCorner ? "tt_025C_1v80",
+  variant ? "sky130A",
 }:
 
 let
-  # High Density standard cell library
-  fd_sc_hd = fetchFromGitHub {
-    owner = "google";
-    repo = "skywater-pdk-libs-sky130_fd_sc_hd";
-    rev = "ac7fb61f06e6470b94e8afdf7c25268f62fbd7b1";
-    hash = "sha256-Y/vEGy+k+deGTAE5SV1IhPEAgH1AsvV7Be2zRVTqSX8=";
-  };
+  tag = "sky130-2fdf40d5736413bb321c31418462aefc17b919b8";
+  asset =
+    name: hash:
+    fetchurl {
+      url = "https://github.com/fossi-foundation/ciel-releases/releases/download/${tag}/${name}.tar.zst";
+      inherit hash;
+    };
+  srcs = [
+    (asset "common" "sha256-7X/8+jIlBMhozGxUeMnz5vN1kmTsD/hQBI4wgTSCTnY=")
+    (asset "sky130_fd_pr" "sha256-j8MMUooxm+srvZQ6F3M1nCq+FrNLB3hUG/H0qcDIdD0=")
+    (asset "sky130_fd_io" "sha256-G5BxpFky3sb0CrJon5qIEWdiYN/2KIM7ThJg/wxPis0=")
+    (asset "sky130_fd_sc_hd" "sha256-56nGdfvWxpEGqNL3z7EBV6pyGCzjVzSGxezj+xU1U0E=")
+    (asset "sky130_sram_macros" "sha256-q0VPMzD4sIwfemSSz6o9ZXpxH3vrBokKg/fu8K2fBEk=")
+  ];
 in
 stdenvNoCC.mkDerivation {
   pname = "sky130-pdk";
-  version = "0-unstable-2025-03-31";
+  version = "0-unstable-2026-11-20";
 
   dontUnpack = true;
   dontConfigure = true;
   dontBuild = true;
-
-  # NOTE: Sky130's Google repo stores timing data as JSON, not liberty.
-  # Liberty generation requires open_pdks or a separate conversion step.
-  # This package currently provides LEF, GDS, and Verilog only.
-  # For full synthesis support, use the open_pdks build.
+  nativeBuildInputs = [ zstd ];
 
   installPhase = ''
     runHook preInstall
-
-    local sc=$out/share/pdk/sky130/libs.ref/${cellLib}
-    mkdir -p $sc/{lib,lef,gds,verilog,spice}
-
-    # Tech LEF files
-    find ${fd_sc_hd}/tech -name '*.lef' -exec cp -n {} $sc/lef/ \; 2>/dev/null || true
-
-    # Cell files
-    find ${fd_sc_hd}/cells -name '*.lef' ! -name '*.magic.lef' -exec cp -n {} $sc/lef/ \; 2>/dev/null || true
-    find ${fd_sc_hd}/cells -name '*.gds' -exec cp -n {} $sc/gds/ \; 2>/dev/null || true
-    find ${fd_sc_hd}/cells -name '*.v' -exec cp -n {} $sc/verilog/ \; 2>/dev/null || true
-    find ${fd_sc_hd}/cells -name '*.spice' -exec cp -n {} $sc/spice/ \; 2>/dev/null || true
-
-    # Simulation models
-    if [ -d "${fd_sc_hd}/models" ]; then
-      mkdir -p $out/share/pdk/sky130/models
-      cp -r ${fd_sc_hd}/models/* $out/share/pdk/sky130/models/
-    fi
-
+    mkdir -p $out/share/pdk
+    for s in ${lib.concatStringsSep " " srcs}; do
+      tar --zstd -xf $s -C $out/share/pdk ${variant}
+    done
     runHook postInstall
   '';
 
   passthru = {
-    inherit cellLib siteName;
+    inherit
+      cellLib
+      siteName
+      libCorner
+      variant
+      ;
     pdkName = "sky130";
-    pdkPath = "share/pdk/sky130";
+    pdkPath = "share/pdk/${variant}";
+    techLef = "techlef/${cellLib}__nom.tlef";
+    ioLib = "sky130_fd_io";
+    sramLib = "sky130_sram_macros";
+    drcVariant = variant;
+    klayoutDrcOptions = {
+      feol = "true";
+      beol = "true";
+      offgrid = "true";
+    };
+    tech = {
+      magicrc = "libs.tech/magic/${variant}.magicrc";
+      netgenSetup = "libs.tech/netgen/${variant}_setup.tcl";
+      klayoutDrc = null;
+      klayoutDrcDeck = "libs.tech/klayout/drc/${variant}_mr.drc";
+      klayoutLvs = "libs.tech/klayout/lvs/run_lvs.py";
+    };
+    tileLayerAdjustments = { };
+    topLayerAdjustments = { };
+    drcTables = [ ];
     commentLayer = {
       layer = 236;
       datatype = 0;
@@ -110,8 +125,8 @@ stdenvNoCC.mkDerivation {
   };
 
   meta = {
-    description = "SkyWater Sky130 130nm PDK High Density standard cell library (LEF/GDS/Verilog only - liberty requires open_pdks build)";
-    homepage = "https://github.com/google/skywater-pdk";
+    description = "SkyWater Sky130 130nm PDK (ciel open_pdks build)";
+    homepage = "https://github.com/fossi-foundation/ciel-releases";
     license = lib.licenses.asl20;
     platforms = lib.platforms.all;
   };

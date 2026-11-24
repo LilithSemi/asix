@@ -4,6 +4,7 @@
 #
 #   asix.mkTapeout  - ASIC tapeout flow (Yosys + OpenROAD + KLayout)
 #   asix.mkVerify   - GDS physical verification (DRC/LVS)
+#   asix.fabs       - fab shuttle rules, keyed by fab and PDK variant
 #
 # Example usage in a downstream flake:
 #
@@ -21,6 +22,8 @@
 #             ip = myIp;
 #             topCell = "MySoC";
 #             pdk = pkgs.gf180mcu-pdk;
+#             fab = pkgs.asix.fabs.wafer-space.gf180mcuD;
+#             fabSlot = "0p5x0p5";
 #             clockPeriodNs = 20;
 #           };
 #
@@ -34,4 +37,6 @@
 {
   mkTapeout = callPackage ./mkTapeout.nix { };
   mkVerify = callPackage ./mkVerify.nix { };
+  checkPdk = callPackage ./checkPdk.nix { };
+  fabs = import ./fabs;
 }

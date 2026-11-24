@@ -54,6 +54,9 @@
         { system, pkgs, ... }:
         {
           formatting = treefmtEval.${system}.config.build.check self;
+          pdk-gf180mcu = pkgs.asix.checkPdk pkgs.gf180mcu-pdk;
+          pdk-sky130 = pkgs.asix.checkPdk pkgs.sky130-pdk;
+          eval-tapeout = pkgs.callPackage ./nix/tests/eval.nix { };
         }
       );
 
