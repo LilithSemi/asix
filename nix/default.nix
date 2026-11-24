@@ -2,9 +2,12 @@
 #
 # Provides composable builder functions for ASIC tapeout and verification:
 #
-#   asix.mkTapeout  - ASIC tapeout flow (Yosys + OpenROAD + KLayout)
-#   asix.mkVerify   - GDS physical verification (DRC/LVS)
-#   asix.fabs       - fab shuttle rules, keyed by fab and PDK variant
+#   asix.mkTapeout: ASIC tapeout flow (Yosys + OpenROAD + KLayout)
+#   asix.streamoutKlayout: KLayout DEF to GDS for one cell
+#   asix.mkVerify: GDS physical verification (DRC/LVS)
+#   asix.mkCheck: signoff check node builder
+#   asix.collect: joins check nodes into one result
+#   asix.fabs: fab shuttle rules, keyed by fab and PDK variant
 #
 # Example usage in a downstream flake:
 #
@@ -34,9 +37,15 @@
 #       };
 #   }
 { lib, callPackage }:
+let
+  streamoutKlayout = callPackage ./streamoutKlayout.nix { };
+  mkCheck = callPackage ./signoff/mkCheck.nix { };
+  collect = callPackage ./signoff/collect.nix { };
+in
 {
-  mkTapeout = callPackage ./mkTapeout.nix { };
-  mkVerify = callPackage ./mkVerify.nix { };
+  inherit streamoutKlayout mkCheck collect;
+  mkTapeout = callPackage ./mkTapeout.nix { inherit streamoutKlayout; };
+  mkVerify = callPackage ./mkVerify.nix { inherit mkCheck collect; };
   checkPdk = callPackage ./checkPdk.nix { };
   fabs = import ./fabs;
 }

@@ -44,11 +44,14 @@
       treefmtEval = forAllSystems ({ pkgs, ... }: treefmt-nix.lib.evalModule pkgs (import ./treefmt.nix));
     in
     {
-      overlays.default = final: prev: {
-        gf180mcu-pdk = final.callPackage ./pkgs/gf180mcu-pdk { };
-        sky130-pdk = final.callPackage ./pkgs/sky130-pdk { };
-        asix = final.callPackages ./nix { };
-      };
+      overlays.default =
+        final: prev:
+        (import ./overlays/swig-4_4.nix final prev)
+        // {
+          gf180mcu-pdk = final.callPackage ./pkgs/gf180mcu-pdk { };
+          sky130-pdk = final.callPackage ./pkgs/sky130-pdk { };
+          asix = final.callPackages ./nix { };
+        };
 
       checks = forAllSystems (
         { system, pkgs, ... }:
@@ -57,6 +60,21 @@
           pdk-gf180mcu = pkgs.asix.checkPdk pkgs.gf180mcu-pdk;
           pdk-sky130 = pkgs.asix.checkPdk pkgs.sky130-pdk;
           eval-tapeout = pkgs.callPackage ./nix/tests/eval.nix { };
+          drc-detects = pkgs.callPackage ./nix/tests/drc-detects.nix { };
+        }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          signoff-demo = pkgs.callPackage ./nix/tests/signoff-demo.nix { };
+          signoff-demo-broken = pkgs.callPackage ./nix/tests/signoff-demo.nix { broken = true; };
+          signoff-demo-broken-logic = pkgs.callPackage ./nix/tests/signoff-demo.nix { logic = true; };
+          signoff-demo-klayout = pkgs.callPackage ./nix/tests/signoff-demo.nix {
+            lvs = "klayout";
+            sram = false;
+          };
+          signoff-demo-klayout-broken-logic = pkgs.callPackage ./nix/tests/signoff-demo.nix {
+            lvs = "klayout";
+            sram = false;
+            logic = true;
+          };
         }
       );
 

@@ -1,34 +1,49 @@
 {
   lib,
   stdenvNoCC,
-  fetchFromGitHub,
+  fetchurl,
+  zstd,
   cellLib ? "gf180mcu_fd_sc_mcu7t5v0",
   siteName ? "GF018hv5v_mcu_sc7",
   libCorner ? "tt_025C_3v30",
   variant ? "gf180mcuD",
 }:
 
+assert lib.assertMsg (
+  variant == "gf180mcuD"
+) "gf180mcu-pdk: stack options and drcTables are for gf180mcuD";
 let
-  pdk-src = fetchFromGitHub {
-    owner = "wafer-space";
-    repo = "gf180mcu";
-    rev = "1.8.0";
-    hash = "sha256-+LYKskX0Ym2c9SmZOyiTZblAu1OL0CmM8pBGBVhI7MM=";
-  };
+  tag = "gf180mcu-2fdf40d5736413bb321c31418462aefc17b919b8";
+  asset =
+    name: hash:
+    fetchurl {
+      url = "https://github.com/fossi-foundation/ciel-releases/releases/download/${tag}/${name}.tar.zst";
+      inherit hash;
+    };
+  srcs = [
+    (asset "common" "sha256-uMDcheKQjgTa9+UjF+1VdeAtH58gmORNIuwZgF0wqu0=")
+    (asset "gf180mcu_fd_pr" "sha256-9cUyH5xxawzOYM075Y8Rqyp9wYpZOtEcAUASxF1Fg4w=")
+    (asset "gf180mcu_fd_io" "sha256-U6Gct6Uc7AJmwPO2OMW+D5oXyOaZG1pnoXSCk+F7Mmo=")
+    (asset "gf180mcu_fd_ip_sram" "sha256-gMBew3G7WAnHqhEFT1rvv+j2Lz0vCgUs/kLIfeaiXTA=")
+    (asset "gf180mcu_fd_sc_mcu7t5v0" "sha256-+XJRQJ4uw+iyqwn8AyVzWC8bpGkOqO2gYrTX9n6YfSk=")
+    (asset "gf180mcu_fd_sc_mcu9t5v0" "sha256-ub+9BF4+NBQEE0LLnK5lfjdiWSax6EDOw22F0VdBUDM=")
+  ];
 in
 stdenvNoCC.mkDerivation {
   pname = "gf180mcu-pdk";
-  version = "1.8.0";
+  version = "0-unstable-2026-11-20";
 
   dontUnpack = true;
   dontConfigure = true;
   dontBuild = true;
+  nativeBuildInputs = [ zstd ];
 
   installPhase = ''
     runHook preInstall
     mkdir -p $out/share/pdk
-    cp -r ${pdk-src}/${variant} $out/share/pdk/${variant}
-    chmod -R u+w $out/share/pdk/${variant}
+    for s in ${lib.concatStringsSep " " srcs}; do
+      tar --zstd -xf $s -C $out/share/pdk ${variant}
+    done
     runHook postInstall
   '';
 
@@ -44,26 +59,27 @@ stdenvNoCC.mkDerivation {
     techLef = "techlef/${cellLib}__nom.tlef";
     ioLib = "gf180mcu_fd_io";
     sramLib = "gf180mcu_fd_ip_sram";
-    drcVariant = lib.removePrefix "gf180mcu" variant;
     # Options for the gf180mcu.drc deck. gf180mcuD has 5 metal layers and an 11K top metal option.
+    # drcKlayout.nix adds decks=<tag> for each drcTables entry.
     klayoutDrcOptions = {
-      feol = "true";
-      beol = "true";
-      offgrid = "true";
-      conn_drc = "true";
-      wedge = "true";
       run_mode = "deep";
       metal_top = "11K";
       metal_level = "5LM";
       mim_option = "B";
     };
-    # klayoutDrc is a runner with the run_drc.py CLI: --path --topcell --variant --run_dir --table.
+    # Options for the gf180mcu.lvs deck. combine stays off. With combine=true the SRAM comparison does not finish.
+    klayoutLvsOptions = {
+      run_mode = "deep";
+      metal_top = "11K";
+      metal_level = "5LM";
+      mim_option = "B";
+    };
     tech = {
       magicrc = "libs.tech/magic/${variant}.magicrc";
       netgenSetup = "libs.tech/netgen/${variant}_setup.tcl";
-      klayoutDrc = "libs.tech/klayout/tech/drc/run_drc.py";
       klayoutDrcDeck = "libs.tech/klayout/tech/drc/gf180mcu.drc";
-      klayoutLvs = "libs.tech/klayout/tech/lvs/run_lvs.py";
+      klayoutLvs = "libs.tech/klayout/tech/lvs/gf180mcu.lvs";
+      klayoutDefMap = "libs.tech/klayout/tech/gf180mcu.map";
     };
     # Per-layer routing capacity adjustments (0.0 = full, 1.0 = blocked)
     tileLayerAdjustments = { };
@@ -72,20 +88,61 @@ stdenvNoCC.mkDerivation {
       layer = 236;
       datatype = 0;
     };
-    # DRC rule tables relevant to our design (skip analog/specialty decks)
+    # Deck tags to run as separate nodes. Each metal, via, dummy and slot tag gates on metal_level,
+    # and metaltop_30k gates on metal_top. Tags that do nothing at 5LM and 11K are left out.
+    # antenna and density are not run here.
     drcTables = [
+      "comp"
+      "contact"
+      "geom"
+      "dnwell"
+      "ldnmos"
+      "ldpmos"
+      "lvpwell"
+      "nat"
+      "nwell"
+      "nplus"
+      "pplus"
+      "poly2"
+      "pres"
+      "hres"
+      "lres"
+      "sab"
+      "esd"
+      "efuse"
+      "drc_bjt"
+      "lvs_bjt"
+      "dualgate"
+      "sram_3p3"
+      "sram_5p0"
+      "mcell"
+      "otp_mk"
+      "ymtp_mk"
+      "mim"
+      "cup"
+      "guard_ring"
       "metal1"
       "metal2"
       "metal3"
       "metal4"
-      "metal5"
       "metaltop"
       "via1"
       "via2"
       "via3"
       "via4"
-      "contact"
-      "geom"
+      "dummy_comp"
+      "dummy_poly2"
+      "dummy_exclude"
+      "dummy_metal1"
+      "dummy_metal2"
+      "dummy_metal3"
+      "dummy_metal4"
+      "dummy_metal5"
+      "mslot1"
+      "mslot2"
+      "mslot3"
+      "mslot4"
+      "mslot5"
     ];
     # LEF layer name -> GDS layer/datatype mapping for KLayout DEF->GDS
     lefGdsLayers = {
@@ -137,8 +194,8 @@ stdenvNoCC.mkDerivation {
   };
 
   meta = {
-    description = "GlobalFoundries GF180MCU 180nm PDK (wafer.space open_pdks build)";
-    homepage = "https://github.com/wafer-space/gf180mcu";
+    description = "GlobalFoundries GF180MCU 180nm PDK (ciel open_pdks build)";
+    homepage = "https://github.com/fossi-foundation/ciel-releases";
     license = lib.licenses.asl20;
     platforms = lib.platforms.all;
   };

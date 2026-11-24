@@ -1,4 +1,4 @@
-# mkTapeout - Generic ASIC tapeout flow: synthesis, PnR, GDS generation.
+# mkTapeout is a generic ASIC tapeout flow: synthesis, PnR and GDS generation.
 #
 # Supports both flat and hierarchical (macro-based) flows.
 # In hierarchical mode, specified modules are hardened as macros
@@ -16,19 +16,20 @@
 #   }
 #
 # Outputs:
-#   $out/<top>_final.def    - Routed layout (DEF)
-#   $out/<top>_final.v      - Post-PnR netlist
-#   $out/<top>.gds          - Final GDS
-#   $out/macros/            - Per-macro artifacts (LEF, LIB, DEF, GDS)
-#   $out/timing.rpt         - Timing report
-#   $out/area.rpt           - Area report
-#   $out/power.rpt          - Power report
+#   $out/<top>_final.def: Routed layout (DEF)
+#   $out/<top>_final.v: Post-PnR netlist
+#   $out/<top>.gds: Final GDS
+#   $out/macros/: Per-macro artifacts (LEF, LIB, DEF, GDS)
+#   $out/timing.rpt: Timing report
+#   $out/area.rpt: Area report
+#   $out/power.rpt: Power report
 {
   lib,
   stdenv,
   yosys,
   openroad,
   klayout,
+  streamoutKlayout,
 }:
 
 lib.extendMkDerivation {
@@ -97,30 +98,25 @@ lib.extendMkDerivation {
     let
       isHierarchical = macros != [ ];
 
-      pdkPath = "${pdk}/${pdk.pdkPath or ""}";
-      libsRef = "${pdkPath}/libs.ref/${cellLib}";
+      pdkEnv = import ./lib/pdkEnv.nix { inherit lib; } {
+        inherit
+          pdk
+          cellLib
+          libCorner
+          techLef
+          ;
+      };
+      inherit (pdkEnv)
+        libsRef
+        resolveTechLef
+        exportLibDirs
+        ;
       resolveLib = ''
         LIB_FILE=$(find ${libsRef}/lib -name '*__${libCorner}.lib' -print -quit)
         if [ -z "$LIB_FILE" ]; then
           echo "mkTapeout: no liberty for corner '${libCorner}' in ${libsRef}/lib" >&2
           exit 1
         fi
-      '';
-      resolveTechLef = ''
-        TECH_LEF="${libsRef}/${techLef}"
-        if [ ! -f "$TECH_LEF" ]; then
-          echo "mkTapeout: tech LEF '${techLef}' not found in ${libsRef}" >&2
-          exit 1
-        fi
-      '';
-      exportLibDirs = ''
-        export LIB_CORNER="${libCorner}"
-        ${lib.optionalString ((pdk.ioLib or null) != null) ''
-          export IO_DIR="${pdkPath}/libs.ref/${pdk.ioLib}" IO_LIB_NAME="${pdk.ioLib}"
-        ''}
-        ${lib.optionalString ((pdk.sramLib or null) != null) ''
-          export SRAM_DIR="${pdkPath}/libs.ref/${pdk.sramLib}" SRAM_LIB_NAME="${pdk.sramLib}"
-        ''}
       '';
 
       # Resolve die dimensions from fab slot or explicit values
@@ -146,14 +142,19 @@ lib.extendMkDerivation {
       userHeightUm =
         if effectiveDieHeightUm != null then effectiveDieHeightUm - 2 * sealRingWidth else null;
 
-      # Generate KLayout LEF/DEF layer map from PDK layer definitions
-      lefGdsMapFile = builtins.toFile "lef-gds.map" (
-        lib.concatStringsSep "\n" (
-          lib.mapAttrsToList (name: val: "${name} ALL ${toString val.layer} ${toString val.datatype}") (
-            pdk.lefGdsLayers or { }
-          )
-        )
-      );
+      # KLayout LEF/DEF layer map. The PDK map also carries the pin, label and
+      # die area purposes. Without one, map every PDK layer to its datatype.
+      lefGdsMapFile =
+        if (pdk.tech.klayoutDefMap or null) != null then
+          "${pdk}/${pdk.pdkPath}/${pdk.tech.klayoutDefMap}"
+        else
+          builtins.toFile "lef-gds.map" (
+            lib.concatStringsSep "\n" (
+              lib.mapAttrsToList (name: val: "${name} ALL ${toString val.layer} ${toString val.datatype}") (
+                pdk.lefGdsLayers or { }
+              )
+            )
+          );
 
       # Build a single macro
       mkMacro =
@@ -204,6 +205,7 @@ lib.extendMkDerivation {
             mkdir -p $out
             cp ${macroModule}_synth.v $out/ 2>/dev/null || true
             cp ${macroModule}_final.def $out/ 2>/dev/null || true
+            cp ${macroModule}_final_pwr.v $out/ 2>/dev/null || true
             cp ${macroModule}.lef $out/ 2>/dev/null || true
             cp ${macroModule}.lib $out/ 2>/dev/null || true
             cp ${macroModule}_timing.rpt $out/ 2>/dev/null || true
@@ -316,6 +318,7 @@ lib.extendMkDerivation {
           mkdir -p $out
           cp ${topCell}_final.def $out/ 2>/dev/null || true
           cp ${topCell}_final.v $out/ 2>/dev/null || true
+          cp ${topCell}_final_pwr.v $out/ 2>/dev/null || true
           cp timing.rpt $out/ 2>/dev/null || true
           cp area.rpt $out/ 2>/dev/null || true
           cp power.rpt $out/ 2>/dev/null || true
@@ -323,6 +326,53 @@ lib.extendMkDerivation {
           runHook postInstall
         '';
       };
+
+      macroStreamouts = lib.mapAttrs (
+        mod: drv:
+        streamoutKlayout {
+          name = mod;
+          inherit
+            pdk
+            cellLib
+            libCorner
+            techLef
+            ;
+          def = "${drv}/${mod}_final.def";
+          layerMap = lefGdsMapFile;
+        }
+      ) macroDerivations;
+
+      topStreamout = streamoutKlayout {
+        name = topCell;
+        inherit
+          pdk
+          cellLib
+          libCorner
+          techLef
+          ;
+        def = "${topPnr}/${topCell}_final.def";
+        macroGds = map (mod: "${macroStreamouts.${mod}}/${mod}.gds") macros;
+        macroLef = map (mod: "${macroDerivations.${mod}}/${mod}.lef") macros;
+        layerMap = lefGdsMapFile;
+      };
+
+      cells =
+        lib.mapAttrs (mod: drv: {
+          kind = "macro";
+          def = "${drv}/${mod}_final.def";
+          gds = "${macroStreamouts.${mod}}/${mod}.gds";
+          netlist = "${drv}/${mod}_final_pwr.v";
+          lef = "${drv}/${mod}.lef";
+        }) macroDerivations
+        // {
+          top = {
+            kind = "top";
+            def = "${topPnr}/${topCell}_final.def";
+            gds = "${topStreamout}/${topCell}.gds";
+            netlist = "${topPnr}/${topCell}_final_pwr.v";
+            lef = null;
+          };
+        };
     in
     builtins.removeAttrs args [
       "ip"
@@ -357,84 +407,51 @@ lib.extendMkDerivation {
       buildPhase = ''
         runHook preBuild
 
-        if [ -f "${topPnr}/${topCell}_final.def" ]; then
-          echo "=== DEF to GDS ==="
+        cp ${topStreamout}/${topCell}.gds ${topStreamout}/klayout.log .
+        chmod u+w ${topCell}.gds klayout.log
 
-          ${lib.optionalString isHierarchical ''
-            mkdir -p macro_gds macro_lef
-            ${lib.concatMapStringsSep "\n" (mod: ''
-              cp ${macroDerivations.${mod}}/${mod}_final.gds macro_gds/ 2>/dev/null || true
-              cp ${macroDerivations.${mod}}/${mod}.lef macro_lef/ 2>/dev/null || true
-            '') macros}
-          ''}
+        echo "=== Stamp Nix store path ==="
 
-          ${resolveTechLef}
-          ${exportLibDirs}
+        GDS_FILE="${topCell}.gds" \
+        STAMP_TEXT="$out" \
+        LAYER="${toString (pdk.commentLayer.layer or 236)}" \
+        DATATYPE="${toString (pdk.commentLayer.datatype or 0)}" \
+        QT_QPA_PLATFORM=offscreen \
+        klayout -b -r ${./scripts/stamp_text.py} \
+          2>&1 | tee -a klayout.log
 
-          CELL_GDS_DIR="${libsRef}/gds" \
-          ${lib.optionalString isHierarchical ''MACRO_GDS_DIR="macro_gds"''} \
-          ${lib.optionalString isHierarchical ''MACRO_LEF_DIR="macro_lef"''} \
-          LEF_DIR="${libsRef}/lef" \
-          TECH_LEF="$TECH_LEF" \
-          DEF_FILE="${topPnr}/${topCell}_final.def" \
-          OUT_GDS="${topCell}.gds" \
-          LAYER_MAP="${lefGdsMapFile}" \
+        ${lib.optionalString (fab != null && effectiveDieWidthUm != null && effectiveDieHeightUm != null) ''
+          echo "=== Fab finalize ==="
+
+          GDS_FILE="${topCell}.gds" \
+          TOP_CELL="${topCell}" \
+          DIE_W_UM="${toString effectiveDieWidthUm}" \
+          DIE_H_UM="${toString effectiveDieHeightUm}" \
+          ${lib.optionalString (fabRules ? sealRing) ''SEAL_LAYER="${toString fabRules.sealRing.layer}"''} \
+          ${
+            lib.optionalString (fabRules ? sealRing) ''SEAL_DATATYPE="${toString fabRules.sealRing.datatype}"''
+          } \
+          ${
+            lib.optionalString (fabRules ? sealRing) ''SEAL_WIDTH_UM="${toString fabRules.sealRing.width}"''
+          } \
+          ${lib.optionalString (fabRules ? idCell) ''ID_CELL="${fabRules.idCell}"''} \
           QT_QPA_PLATFORM=offscreen \
-          klayout -b -r ${./scripts/def2gds.py} \
-            2>&1 | tee klayout.log || {
-            DEF2GDS_STATUS=''${PIPESTATUS[0]}
-            echo "FAIL: def2gds exited with status $DEF2GDS_STATUS"
-            exit 1
-          }
+          klayout -b -r ${./scripts/fab_finalize.py} \
+            2>&1 | tee -a klayout.log
+        ''}
 
-          if [ -f "${topCell}.gds" ]; then
-            echo "=== Stamp Nix store path ==="
-
-            GDS_FILE="${topCell}.gds" \
-            STAMP_TEXT="$out" \
-            LAYER="${toString (pdk.commentLayer.layer or 236)}" \
-            DATATYPE="${toString (pdk.commentLayer.datatype or 0)}" \
+        ${lib.optionalString (analogGdsPaths != [ ]) ''
+          echo "=== Merge analog GDS ==="
+          if [ -f "${ip}/klayout/gds_merge.py" ]; then
             QT_QPA_PLATFORM=offscreen \
-            klayout -b -r ${./scripts/stamp_text.py} \
-              2>&1 | tee -a klayout.log
-
-            ${lib.optionalString
-              (fab != null && effectiveDieWidthUm != null && effectiveDieHeightUm != null)
-              ''
-                echo "=== Fab finalize ==="
-
-                GDS_FILE="${topCell}.gds" \
-                TOP_CELL="${topCell}" \
-                DIE_W_UM="${toString effectiveDieWidthUm}" \
-                DIE_H_UM="${toString effectiveDieHeightUm}" \
-                ${lib.optionalString (fabRules ? sealRing) ''SEAL_LAYER="${toString fabRules.sealRing.layer}"''} \
-                ${
-                  lib.optionalString (fabRules ? sealRing) ''SEAL_DATATYPE="${toString fabRules.sealRing.datatype}"''
-                } \
-                ${
-                  lib.optionalString (fabRules ? sealRing) ''SEAL_WIDTH_UM="${toString fabRules.sealRing.width}"''
-                } \
-                ${lib.optionalString (fabRules ? idCell) ''ID_CELL="${fabRules.idCell}"''} \
-                QT_QPA_PLATFORM=offscreen \
-                klayout -b -r ${./scripts/fab_finalize.py} \
-                  2>&1 | tee -a klayout.log
-              ''
-            }
-
-            ${lib.optionalString (analogGdsPaths != [ ]) ''
-              echo "=== Merge analog GDS ==="
-              if [ -f "${ip}/klayout/gds_merge.py" ]; then
-                QT_QPA_PLATFORM=offscreen \
-                klayout -b -r ${ip}/klayout/gds_merge.py 2>&1 | tee -a klayout.log || true
-              fi
-            ''}
-
-            echo "=== DRC ==="
-            if [ -f "${ip}/klayout/drc.py" ]; then
-              QT_QPA_PLATFORM=offscreen \
-              klayout -b -r ${ip}/klayout/drc.py 2>&1 | tee -a klayout.log || true
-            fi
+            klayout -b -r ${ip}/klayout/gds_merge.py 2>&1 | tee -a klayout.log || true
           fi
+        ''}
+
+        echo "=== DRC ==="
+        if [ -f "${ip}/klayout/drc.py" ]; then
+          QT_QPA_PLATFORM=offscreen \
+          klayout -b -r ${ip}/klayout/drc.py 2>&1 | tee -a klayout.log || true
         fi
 
         runHook postBuild
@@ -459,6 +476,7 @@ lib.extendMkDerivation {
         # Top-level PnR
         cp ${topPnr}/${topCell}_final.def $out/ 2>/dev/null || true
         cp ${topPnr}/${topCell}_final.v $out/ 2>/dev/null || true
+        cp ${topPnr}/${topCell}_final_pwr.v $out/ 2>/dev/null || true
         cp ${topPnr}/timing.rpt $out/ 2>/dev/null || true
         cp ${topPnr}/area.rpt $out/ 2>/dev/null || true
         cp ${topPnr}/power.rpt $out/ 2>/dev/null || true
@@ -481,15 +499,18 @@ lib.extendMkDerivation {
           techLef
           fab
           topCell
+          analogGdsPaths
           clockPeriodNs
           coreUtilization
           topSynth
           topPnr
+          topStreamout
+          cells
           ;
         inherit (finalAttrs) name;
       }
       // lib.optionalAttrs isHierarchical {
-        inherit macroDerivations;
+        inherit macroDerivations macroStreamouts;
       }
       // (args.passthru or { });
     };

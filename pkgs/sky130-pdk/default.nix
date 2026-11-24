@@ -55,7 +55,6 @@ stdenvNoCC.mkDerivation {
     techLef = "techlef/${cellLib}__nom.tlef";
     ioLib = "sky130_fd_io";
     sramLib = "sky130_sram_macros";
-    drcVariant = variant;
     klayoutDrcOptions = {
       feol = "true";
       beol = "true";
@@ -64,9 +63,9 @@ stdenvNoCC.mkDerivation {
     tech = {
       magicrc = "libs.tech/magic/${variant}.magicrc";
       netgenSetup = "libs.tech/netgen/${variant}_setup.tcl";
-      klayoutDrc = null;
       klayoutDrcDeck = "libs.tech/klayout/drc/${variant}_mr.drc";
       klayoutLvs = "libs.tech/klayout/lvs/run_lvs.py";
+      klayoutDefMap = null;
     };
     tileLayerAdjustments = { };
     topLayerAdjustments = { };

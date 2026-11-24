@@ -6,11 +6,11 @@ Nix flake bundling PDKs, tapeout flows, and verification tooling for silicon.
 
 ### GF180MCU
 
-GlobalFoundries 180nm process (gf180mcuD variant via [wafer-space](https://github.com/wafer-space/gf180mcu)). Includes standard cells, tech LEF, GDS, Verilog, SPICE, and KLayout DRC/LVS rule decks. Fab slot definitions and seal ring metadata are exposed through `passthru` for tapeout integration.
+GlobalFoundries 180nm process (gf180mcuD variant from the [ciel](https://github.com/fossi-foundation/ciel-releases) open_pdks release). Includes standard cells, tech LEF, GDS, Verilog, SPICE, and KLayout DRC/LVS rule decks. Fab slot definitions and seal ring metadata are exposed through `passthru` for tapeout integration.
 
 ### Sky130
 
-SkyWater 130nm process, HD standard cell library (via [google/skywater-pdk](https://github.com/google/skywater-pdk)). Provides LEF, GDS, Verilog, and SPICE. Note that liberty timing generation requires an open_pdks build — this package provides physical views only.
+SkyWater 130nm process, HD standard cell library (via [google/skywater-pdk](https://github.com/google/skywater-pdk)). Provides LEF, GDS, Verilog, and SPICE. Note that liberty timing generation requires an open_pdks build, and this package provides physical views only.
 
 ### Overriding PDK configuration
 
@@ -50,17 +50,25 @@ Intermediate stages (`topSynth`, `topPnr`, `macroDerivations`) are exposed via `
 
 ## Verification
 
-`asix.mkVerify` runs GDS physical verification — structure checks, fab precheck DRC, detailed DRC, and Verilog-to-SPICE conversion for LVS readiness.
+`asix.mkVerify` runs signoff checks on the GDS of a tapeout. Each check is its own derivation, so the checks build in parallel.
 
 ```nix
 my-verify = pkgs.asix.mkVerify {
   tapeout = my-tapeout;
-
-  # Optional overrides
-  # gatingDrc = false;        # Don't fail on DRC violations
-  # enableLvs = false;        # Skip SPICE generation
+  drc = [ "klayout" ];   # "klayout", "magic", or both
+  lvs = "netgen";        # "netgen", "klayout", or null
+  xor = true;            # compare the KLayout and Magic streamouts
+  gatingDrc = true;      # a DRC FAIL fails the result
 };
 ```
+
+Outputs:
+
+- `result`: PASS or FAIL
+- `summary`: one line per node with its name, whether it gates, and its status
+- one link per node, for example `drc-klayout-metal1`, `xor-top`, `lvs-top`
+
+`passthru.nodes` holds every node derivation. Netgen LVS and XOR read the GDS before the analog merge, so `mkVerify` refuses them when the tapeout has `analogGdsPaths`.
 
 ## Usage
 
