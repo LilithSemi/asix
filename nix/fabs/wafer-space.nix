@@ -1,9 +1,47 @@
 # wafer.space shuttle rules, per PDK variant.
+{ fetchFromGitHub }:
+let
+  # The ID cells and the marker come from the wafer.space project template.
+  template = fetchFromGitHub {
+    owner = "wafer-space";
+    repo = "gf180mcu-project-template";
+    rev = "d99f6e1ba14e549e80d5d83e113fbd82ed37ed5c";
+    hash = "sha256-7LGi38pNIQIttAphp30JOB4rzMzFprH99Tq7UW0Kxm0=";
+  };
+  idCell =
+    {
+      name,
+      w,
+      h,
+      anchor,
+      x,
+      y,
+      rotation ? 0,
+    }:
+    {
+      inherit
+        name
+        w
+        h
+        anchor
+        x
+        y
+        rotation
+        ;
+      gds = "${template}/ip/${name}/gds/${name}.gds";
+    };
+  precheck = fetchFromGitHub {
+    owner = "wafer-space";
+    repo = "gf180mcu-precheck";
+    rev = "9b4e7dab6af073d02b81ecc368069540d2f67db9";
+    hash = "sha256-AVX7DEuWLGP1m9duQPsbN+Ih8cFy0EGszh3u63HXxIk=";
+  };
+in
 {
   gf180mcuD = {
     name = "wafer-space";
     pdkVariant = "gf180mcuD";
-    # Die slot sizes in um, seal ring included
+    # Die slot sizes in um, seal ring included. The origin is the lower left corner.
     slots = {
       "1x1" = {
         w = 3932;
@@ -22,12 +60,57 @@
         h = 2531;
       };
     };
-    sealRing = {
+    # The design draws the seal ring with the PDK PCell. This layer must hold shapes.
+    sealRingLayer = {
       layer = 167;
       datatype = 5;
-      width = 26;
     };
-    idCell = "gf180mcu_ws_ip__id";
+    # Cells that wafer.space fills with the die ID. w and h are the cell size in um.
+    # anchor is the die corner, bl for the lower left and tr for the upper right. x and y
+    # give the distance in um from that corner to the nearest corner of the placed cell.
+    # rotation is counterclockwise in degrees.
+    idCells = [
+      (idCell {
+        name = "gf180mcu_ws_ip__qrcode_id";
+        w = 142.8;
+        h = 142.8;
+        anchor = "bl";
+        x = 26;
+        y = 26;
+      })
+      (idCell {
+        name = "gf180mcu_ws_ip__shuttle_id";
+        w = 195.5;
+        h = 59.5;
+        anchor = "bl";
+        x = 26;
+        y = 175.6;
+        rotation = 270;
+      })
+      (idCell {
+        name = "gf180mcu_ws_ip__project_id";
+        w = 195.5;
+        h = 59.5;
+        anchor = "bl";
+        x = 175.6;
+        y = 26;
+      })
+      (idCell {
+        name = "gf180mcu_ws_ip__marker";
+        w = 245;
+        h = 245;
+        anchor = "tr";
+        x = 36;
+        y = 36;
+      })
+    ];
+    # The precheck program of the fab. It needs an 8 character die ID, and cob adds the checks for
+    # the chip on board option (ID cells, pad openings).
+    precheck = {
+      src = precheck;
+      id = "DEADBEEF";
+      cob = true;
+    };
     # Layers that must have no shapes (5LM only)
     forbiddenLayers = [
       {
@@ -41,6 +124,8 @@
         name = "MetalTop";
       }
     ];
+    # The wafer.space precheck runs the KLayout deck as "all,-antenna,-density,-cup".
+    klayoutDrcExclude = [ "cup" ];
     dbu = 0.001;
   };
 }

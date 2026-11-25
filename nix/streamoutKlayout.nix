@@ -57,6 +57,7 @@ stdenv.mkDerivation {
     DEF_FILE="${def}" \
     OUT_GDS="${name}.gds" \
     LAYER_MAP="${layerMap}" \
+    VIA_PREFIX="${import ./lib/viaCellPrefix.nix}" \
     QT_QPA_PLATFORM=offscreen \
     klayout -b -r ${./scripts/def2gds.py} \
       2>&1 | tee klayout.log || {

@@ -42,7 +42,8 @@ in
 assert lib.assertMsg (lib.hasInfix "__tt_025C_3v30.lib" pnr) "liberty corner not used";
 assert lib.assertMsg (lib.hasInfix "techlef/gf180mcu_fd_sc_mcu7t5v0__nom.tlef" pnr)
   "tech LEF path wrong";
-assert lib.assertMsg (lib.hasInfix ''DIE_AREA="0 0 1884 2479"'' pnr) "slot minus seal ring wrong";
+assert lib.assertMsg (lib.hasInfix ''DIE_AREA="26 26 1910 2505"'' pnr)
+  "slot minus seal ring margin wrong";
 assert lib.assertMsg (!wrongPdk.success) "fab and PDK mismatch was accepted";
 assert lib.assertMsg (!slotWithoutFab.success) "fabSlot without fab was accepted";
 assert lib.assertMsg (
@@ -64,7 +65,9 @@ assert lib.assertMsg (
   && lib.hasInfix "metal_level=5LM" deck
   && lib.hasInfix "-rd decks=metal1" deck
   && !(lib.hasInfix "/pv/" deck)
-  && builtins.length (lib.attrNames tableNodes) == builtins.length gf180mcu-pdk.drcTables
+  &&
+    builtins.length (lib.attrNames tableNodes)
+    == builtins.length (lib.subtractLists fab.klayoutDrcExclude gf180mcu-pdk.drcTables)
   && lib.all (n: lib.hasInfix "-rd decks=" n.buildPhase) (lib.attrValues tableNodes)
 ) "mkVerify does not use the PDK passthru";
 assert lib.assertMsg (lib.hasInfix "Fab finalize" t.buildPhase) "fab finalize missing with fab";
@@ -340,18 +343,13 @@ assert lib.assertMsg (
         // args
       );
     r = ring die;
-    chainFab = removeAttrs fab [
-      "sealRing"
-      "idCell"
-    ];
     analogR = ring (
       die
       // {
-        fab = chainFab;
+        inherit fab;
         analogGdsPaths = [ "/analog.gds" ];
       }
     );
-    idOnRing = builtins.tryEval (ring (die // { fab = removeAttrs fab [ "sealRing" ]; })).drvPath;
     marginOff =
       builtins.tryEval
         (ring (
@@ -388,15 +386,107 @@ assert lib.assertMsg (
   && idx "=== Fab finalize ===" < idx "=== Merge analog GDS ==="
   && idx "=== Merge analog GDS ===" < idx "=== Fill ==="
   && idx "=== Fill ===" < idx "=== Prune empty fill cells ==="
-  && !idOnRing.success
   && !marginOff.success
   && !(lib.hasInfix "=== Seal ring ===" off.buildPhase)
   && lib.hasInfix ''DIE_AREA="0 0 1400 1400"'' off.topPnr.buildPhase
   && lib.hasInfix ''DIE_AREA="30 30 1370 1370"'' wide.topPnr.buildPhase
-  && !(lib.hasInfix "=== Seal ring ===" t.buildPhase)
+  && lib.hasInfix "=== Seal ring ===" t.buildPhase
   && !(lib.hasInfix "=== Seal ring ===" sky.buildPhase)
   && !tooNarrow.success
   && !noDie.success
   && !tinyDie.success
 ) "seal ring step wrong";
+assert lib.assertMsg (
+  let
+    v = asix.mkVerify { tapeout = t; };
+    off = asix.mkVerify {
+      tapeout = t;
+      fabPrecheck = false;
+    };
+    toolOff = asix.mkVerify {
+      tapeout = t;
+      fabPrecheckTool = false;
+    };
+    sky = asix.mkVerify { tapeout = asix.mkTapeout skyNoFab; };
+    gfNoFab = asix.mkVerify {
+      tapeout = asix.mkTapeout (
+        {
+          ip = emptyDirectory;
+          pdk = gf180mcu-pdk;
+        }
+        // die
+      );
+    };
+    badExclude =
+      builtins.tryEval
+        (asix.mkVerify {
+          tapeout = asix.mkTapeout {
+            ip = emptyDirectory;
+            pdk = gf180mcu-pdk;
+            fab = fab // {
+              klayoutDrcExclude = [ "cupp" ];
+            };
+            fabSlot = "0p5x0p5";
+          };
+        }).drvPath;
+    dieMismatch =
+      builtins.tryEval
+        (asix.mkTapeout {
+          ip = emptyDirectory;
+          pdk = gf180mcu-pdk;
+          inherit fab;
+          fabSlot = "0p5x0p5";
+          dieWidthUm = 1000;
+        }).drvPath;
+    slotNeeded =
+      builtins.tryEval
+        (asix.mkVerify {
+          tapeout = asix.mkTapeout (
+            {
+              ip = emptyDirectory;
+              pdk = gf180mcu-pdk;
+              inherit fab;
+            }
+            // die
+          );
+        }).drvPath;
+    names = map (c: c.name) fab.idCells;
+  in
+  !(fab ? sealRing)
+  &&
+    fab.sealRingLayer == {
+      layer = 167;
+      datatype = 5;
+    }
+  &&
+    names == [
+      "gf180mcu_ws_ip__qrcode_id"
+      "gf180mcu_ws_ip__shuttle_id"
+      "gf180mcu_ws_ip__project_id"
+      "gf180mcu_ws_ip__marker"
+    ]
+  && lib.all (n: lib.hasInfix n t.buildPhase) names
+  && t.effectiveDieWidthUm == 1936
+  && t.effectiveDieHeightUm == 2531
+  && v.nodes ? "fab-precheck"
+  && lib.elem "fab-precheck" v.gating
+  && !(v.nodes ? "drc-klayout-cup")
+  && gfNoFab.nodes ? "drc-klayout-cup"
+  && lib.elem "drc-klayout-cup" gfNoFab.gating
+  && !badExclude.success
+  && lib.elem "drc-klayout-metal1" v.gating
+  && v.nodes ? "pad-power-link"
+  && lib.elem "pad-power-link" v.gating
+  && !(sky.nodes ? "pad-power-link")
+  && v.nodes ? "fab-precheck-tool"
+  && lib.elem "fab-precheck-tool" v.gating
+  && !(toolOff.nodes ? "fab-precheck-tool")
+  && toolOff.nodes ? "fab-precheck"
+  && !(off.nodes ? "fab-precheck")
+  && lib.hasInfix ''case " gf180mcu_fd_io " in'' v.nodes."extract-top".buildPhase
+  && !lib.hasInfix ''case " sky130_fd_io " in'' sky.nodes."extract-top".buildPhase
+  && !dieMismatch.success
+  && !slotNeeded.success
+  && !(sky.nodes ? "fab-precheck")
+) "fab data, ID cells or fab-precheck node wrong";
 runCommand "asix-eval-tests" { } "touch $out"

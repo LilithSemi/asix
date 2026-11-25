@@ -11,6 +11,7 @@ Environment variables:
   DEF_FILE      - path to routed DEF file
   OUT_GDS       - output GDS path
   LAYER_MAP     - path to KLayout LEF/DEF layer map file (optional)
+  VIA_PREFIX    - name prefix of the via cells that the DEF reader creates (optional)
 """
 
 import glob
@@ -61,6 +62,8 @@ opts = pya.LoadLayoutOptions()
 lefdef = opts.lefdef_config
 lefdef.read_lef_with_def = True
 lefdef.lef_files = lef_files
+if os.environ.get("VIA_PREFIX"):
+    lefdef.via_cellname_prefix = os.environ["VIA_PREFIX"]
 if layer_map and os.path.exists(layer_map):
     lefdef.map_file = layer_map
     print(f"Using layer map: {layer_map}")

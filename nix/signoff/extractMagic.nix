@@ -1,5 +1,5 @@
-# Magic SPICE extraction from the GDS of one cell. Hard-lib cells and the
-# other macros are abstract, so only their ports are extracted.
+# Magic SPICE extraction from the GDS of one cell. Cells of the libs in pdk.extractFullLibs keep their
+# full layout, so the link from the core to the pads is extracted. SRAM cells and the other macros are abstract.
 {
   lib,
   mkCheck,
@@ -20,6 +20,7 @@ let
     pdkRoot = magic.pdkRoot;
     tag = "magic extract";
     logViews = false;
+    fullLibs = pdk.extractFullLibs or [ ];
   };
   libsRef = "${magic.pdkRoot}/libs.ref/${pdk.cellLib}";
   macros = lib.attrNames (lib.filterAttrs (n: c: c.kind == "macro" && n != cell) cells);
@@ -31,6 +32,7 @@ mkCheck {
   script = ''
     ${views.script}
     EXPECTED=$(echo $PLACED | wc -w)
+    EXPECTED=$((EXPECTED - $(echo $FULL | wc -w)))
     for m in ${lib.concatStringsSep " " macros}; do
       if grep -Fxq "$m" gds_cells.txt; then
         EXPECTED=$((EXPECTED + 1))

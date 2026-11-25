@@ -48,6 +48,23 @@ my-tapeout = pkgs.asix.mkTapeout {
 
 Intermediate stages (`topSynth`, `topPnr`, `macroDerivations`) are exposed via `passthru`.
 
+### Fab shuttles
+
+`asix.fabs.<fab>.<pdk variant>` holds the rules of a shuttle. With `fab` and `fabSlot` set, the die is the slot, the PDK seal ring goes around it, and the fab ID cells are placed at their fixed positions.
+
+```nix
+my-tapeout = pkgs.asix.mkTapeout {
+  ip = myIp;
+  topCell = "chip_top";
+  pdk = pkgs.gf180mcu-pdk;
+  fab = pkgs.asix.fabs.wafer-space.gf180mcuD;
+  fabSlot = "0p5x0p5";
+  clockPort = "clk_PAD";   # port that the generated SDC constrains
+};
+```
+
+`nix/tests/ip-wafer-space` is a complete example for the wafer.space gf180mcu slots: a `gf180mcu_fd_io` pad ring in the pad order of the wafer.space project template, with the counter and SRAM test core. Its `pnr.tcl` places the pad ring, the corners, the fillers and the I/O terminals from the pad configuration of the PDK.
+
 ## Verification
 
 `asix.mkVerify` runs signoff checks on the GDS of a tapeout. Each check is its own derivation, so the checks build in parallel.
@@ -60,6 +77,12 @@ my-verify = pkgs.asix.mkVerify {
   xor = true;            # compare the KLayout and Magic streamouts
   gatingDrc = true;      # a DRC FAIL fails the result
 };
+# A tapeout with a fab also gets fab-precheck (die, layers, seal ring, ID cells) and, when the fab
+# publishes a precheck program, fab-precheck-tool. That node runs the program of the fab and takes
+# about 58 minutes. Pass fabPrecheckTool = false to leave it out. fab-precheck needs fabSlot, and
+# dieWidthUm and dieHeightUm must match the slot or be left out.
+# A PDK that lists power pad cells also gets pad-power-link. Each power pad needs its own metal link
+# to the core ring of its net, read from the powered netlist. A path through the pad rails does not count.
 ```
 
 Outputs:

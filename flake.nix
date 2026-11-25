@@ -76,6 +76,22 @@
             sram = false;
             logic = true;
           };
+          signoff-wafer-space = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix { };
+          signoff-wafer-space-broken = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix {
+            broken = true;
+          };
+          signoff-wafer-space-cut = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix {
+            cutLink = true;
+          };
+          signoff-wafer-space-cut-control = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix {
+            cutControl = true;
+          };
+          signoff-wafer-space-pad-link-negatives = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix {
+            padLinkNegatives = true;
+          };
+          signoff-wafer-space-fab-negatives = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix {
+            fabNegatives = true;
+          };
         }
       );
 

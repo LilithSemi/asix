@@ -1,6 +1,6 @@
-# Hard-lib cell views for Magic. The script sets MAGLEFS (view files),
-# MAGPATHS (view directories), LEFS (LEF files) and PLACED (hard-lib cells
-# found in the GDS).
+# Hard-lib cell views for Magic. The script sets MAGLEFS (view files), MAGPATHS (view directories),
+# LEFS (LEF files), PLACED (hard-lib cells found in the GDS) and FULL (the placed cells of fullLibs).
+# Magic reads the FULL cells from the GDS layout and not from an abstract view.
 {
   lib,
   klayout,
@@ -12,6 +12,7 @@
   gds,
   tag,
   logViews ? true,
+  fullLibs ? [ ],
 }:
 let
   common = callPackage ./common.nix { };
@@ -44,6 +45,7 @@ in
     MAGPATHS=""
     LEFS=""
     PLACED=""
+    FULL=""
     for l in ${lib.concatStringsSep " " hardLibs}; do
       d=${pdkRoot}/libs.ref/$l
       if [ ! -d "$d/lef" ]; then
@@ -54,6 +56,13 @@ in
       placed=$(grep -Fxf lib_cells.txt gds_cells.txt || true)
       for c in $placed; do
         PLACED="$PLACED $c"
+        case " ${lib.concatStringsSep " " fullLibs} " in
+          *" $l "*)
+            FULL="$FULL $c"
+            echo "${tag}: $c ($l) reads the GDS layout"
+            continue
+            ;;
+        esac
         defs=$(grep -lE "^ *MACRO +$c( |$)" "$d"/lef/*.lef || true)
         if [ -z "$defs" ]; then
           echo "FAIL: $c ($l) has no defining LEF"

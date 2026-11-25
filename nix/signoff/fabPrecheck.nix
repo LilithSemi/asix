@@ -1,0 +1,45 @@
+# Fab rule check on the final GDS: top cell, origin, die size, dbu, forbidden layers,
+# seal ring layer, ID cells and polygons without area.
+{
+  lib,
+  mkCheck,
+  klayout,
+  common,
+}:
+{
+  name,
+  fab,
+  gds,
+  topCell,
+  dieWidthUm,
+  dieHeightUm,
+}:
+let
+  rules = {
+    inherit (fab) dbu;
+    forbiddenLayers = fab.forbiddenLayers or [ ];
+    idCells = map (c: removeAttrs c [ "gds" ]) (fab.idCells or [ ]);
+  }
+  // lib.optionalAttrs (fab ? sealRingLayer) { inherit (fab) sealRingLayer; }
+  // lib.optionalAttrs (fab ? sealRing) { inherit (fab) sealRing; };
+in
+mkCheck {
+  inherit name;
+  nativeBuildInputs = [ klayout ];
+  script = ''
+    ${common.klayoutEnv}
+    GDS_PATH="${gds}" \
+    TOP_CELL="${topCell}" \
+    DIE_W_UM="${toString dieWidthUm}" \
+    DIE_H_UM="${toString dieHeightUm}" \
+    FAB_JSON=${lib.escapeShellArg (builtins.toJSON rules)} \
+    STATUS="$PWD/status" \
+    REPORT="$PWD/report/fab-precheck.txt" \
+    klayout -b -r ${../scripts/signoff/klayout/fab_precheck.py} \
+      2>&1 | tee report/fab-precheck.log || {
+      S=''${PIPESTATUS[0]}
+      echo "FAIL: KLayout fab precheck exited with status $S"
+      exit 1
+    }
+  '';
+}

@@ -1,10 +1,10 @@
 """Finalize GDS for fab submission.
 
 Performs fab-specific post-processing on the merged GDS:
-  - Adds seal ring on the specified layer
-  - Adds an empty ID cell (fab fills with QR code)
+  - Draws a seal ring frame on the specified layer (fabs that set sealRing) and moves the design
+    inside it
+  - Places the fab ID cells from their GDS files (the fab fills them with the die ID)
   - Removes orphan top-level cells (unused standard cells)
-  - Offsets layout to center within die (accounting for seal ring)
   - Validates origin and dimensions
 
 Environment variables:
@@ -15,11 +15,13 @@ Environment variables:
   SEAL_LAYER     - seal ring GDS layer (optional)
   SEAL_DATATYPE  - seal ring GDS datatype (optional)
   SEAL_WIDTH_UM  - seal ring width in um (optional)
-  ID_CELL        - name of required ID cell (optional)
-  ID_CELL_W_UM   - ID cell width in um (optional, default 142.8)
-  ID_CELL_H_UM   - ID cell height in um (optional, default 142.8)
+  ID_CELLS       - JSON list of ID cells (optional). Each entry has name, gds, w, h
+                   (cell size in um), anchor (bl or tr), x, y (distance in um from the
+                   die corner to the nearest corner of the placed cell) and rotation
+                   (counterclockwise degrees, a multiple of 90).
 """
 
+import json
 import os
 import sys
 
@@ -32,7 +34,7 @@ die_h = float(os.environ.get("DIE_H_UM", "0"))
 seal_layer = int(os.environ.get("SEAL_LAYER", "0"))
 seal_datatype = int(os.environ.get("SEAL_DATATYPE", "0"))
 seal_width = float(os.environ.get("SEAL_WIDTH_UM", "0"))
-id_cell_name = os.environ.get("ID_CELL", "")
+id_cells = json.loads(os.environ.get("ID_CELLS", "[]"))
 
 layout = pya.Layout()
 layout.read(gds_file)
@@ -74,26 +76,43 @@ if seal_width > 0 and die_w > 0 and die_h > 0:
     print(f"Added seal ring: {seal_width}um wide on layer {seal_layer}/{seal_datatype}")
     print(f"Die: {die_w}x{die_h}um, User area offset: ({seal_width},{seal_width})um")
 
-# Add ID cell if required
-id_w = float(os.environ.get("ID_CELL_W_UM", "142.8"))
-id_h = float(os.environ.get("ID_CELL_H_UM", "142.8"))
-if id_cell_name:
-    id_cell = layout.cell(id_cell_name)
-    if id_cell is None:
-        id_cell = layout.create_cell(id_cell_name)
+# Place the ID cells
+if id_cells and (die_w <= 0 or die_h <= 0):
+    print("ERROR: ID cells need the die size", flush=True)
+    sys.exit(1)
+for spec in id_cells:
+    name = spec["name"]
+    if layout.cell(name) is not None:
+        print(f"ERROR: cell {name} exists already", flush=True)
+        sys.exit(1)
+    src_layout = pya.Layout()
+    src_layout.read(spec["gds"])
+    src = src_layout.cell(name)
+    if src is None or abs(src_layout.dbu - dbu) > 1e-12:
+        print(f"ERROR: {spec['gds']} has no cell {name} with dbu {dbu}", flush=True)
+        sys.exit(1)
+    cell = layout.create_cell(name)
+    cell.copy_tree(src)
+    size = (round(spec["w"] / dbu), round(spec["h"] / dbu))
+    if (cell.bbox().width(), cell.bbox().height()) != size:
+        print(f"ERROR: cell {name} is {cell.bbox()}, expected size {size}", flush=True)
+        sys.exit(1)
+    rot = (spec["rotation"] // 90) % 4
+    placed = pya.Trans(rot, False, 0, 0) * cell.bbox()
+    gap_x = round(spec["x"] / dbu)
+    gap_y = round(spec["y"] / dbu)
+    if spec["anchor"] == "bl":
+        left, bottom = gap_x, gap_y
     else:
-        id_cell.clear()
-    # Create a bounding box matching the precheck's QR code dimensions.
-    # Use Metal1 (34/0) as a placeholder since the QR code uses metal layers.
-    m1_li = layout.layer(34, 0)
-    iw = int(round(id_w / dbu))
-    ih = int(round(id_h / dbu))
-    id_cell.shapes(m1_li).insert(pya.Box(0, 0, iw, ih))
-    if not any(
-        layout.cell(inst.cell_index).name == id_cell_name for inst in top.each_inst()
-    ):
-        top.insert(pya.CellInstArray(id_cell.cell_index(), pya.Trans()))
-    print(f"Added ID cell: {id_cell_name} ({id_w}x{id_h}um)")
+        left = round(die_w / dbu) - gap_x - placed.width()
+        bottom = round(die_h / dbu) - gap_y - placed.height()
+    top.insert(
+        pya.CellInstArray(
+            cell.cell_index(),
+            pya.Trans(rot, False, left - placed.left, bottom - placed.bottom),
+        )
+    )
+    print(f"Placed ID cell {name} at ({left * dbu}, {bottom * dbu}) um")
 
 # Validate
 final_bbox = top.bbox()
@@ -102,7 +121,8 @@ print(f"Origin: ({final_bbox.left*dbu:.1f}, {final_bbox.bottom*dbu:.1f})")
 
 top_count = sum(1 for c in layout.each_cell() if c.is_top())
 if top_count != 1:
-    print(f"WARNING: {top_count} top-level cells (expected 1)")
+    print(f"ERROR: {top_count} top-level cells, expected 1", flush=True)
+    sys.exit(1)
 else:
     print("OK: exactly 1 top-level cell")
 

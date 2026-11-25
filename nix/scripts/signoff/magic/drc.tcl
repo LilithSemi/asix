@@ -39,6 +39,7 @@ if { [info exists ::env(MAGIC_DRC_MAGLEFS)] } {
 # Enable gds noduplicates to ignore cells
 # that have been previously loaded as views
 gds noduplicates true
+# Read-only mode avoids the Magic error for the comment layer of the stamp, which has no input style.
 gds readonly true
 
 gds read $::env(CURRENT_GDS)

@@ -11,6 +11,8 @@
 #     density = true; # density-klayout when the PDK has deck tags
 #     xor = true;
 #     lvs = "netgen"; # or "klayout", or null
+#     fabPrecheck = true; # fab-precheck, and fab-precheck-tool when the fab has a precheck program
+#     padPowerLink = true; # pad-power-link when the PDK lists power pad cells
 #   }
 #
 # Outputs:
@@ -33,6 +35,9 @@
   gatingDrc ? true,
   antenna ? true,
   density ? true,
+  fabPrecheck ? true,
+  fabPrecheckTool ? true,
+  padPowerLink ? true,
 }:
 let
   pdk = tapeout.pdk;
@@ -57,7 +62,9 @@ let
   };
   drcNodes =
     lib.optionalAttrs (lib.elem "klayout" drc) (
-      callPackage ./signoff/drcKlayout.nix { inherit mkCheck common; } nodeArgs
+      callPackage ./signoff/drcKlayout.nix { inherit mkCheck common; } (
+        nodeArgs // { exclude = klayoutDrcExclude; }
+      )
     )
     // lib.optionalAttrs (lib.elem "magic" drc) {
       "drc-magic" = callPackage ./signoff/drcMagic.nix { inherit mkCheck; } (
@@ -71,6 +78,34 @@ let
     lib.optionalAttrs antenna (lib.filterAttrs (n: _: n == "antenna-klayout") adAll)
     // lib.optionalAttrs density (lib.filterAttrs (n: _: n == "density-klayout") adAll)
   );
+
+  fab = tapeout.fab or null;
+  klayoutDrcExclude = fab.klayoutDrcExclude or [ ];
+  fabNodes = lib.optionalAttrs (fabPrecheck && fab != null) {
+    "fab-precheck" = callPackage ./signoff/fabPrecheck.nix { inherit mkCheck common; } {
+      name = "${name}-fab-precheck";
+      inherit fab gds topCell;
+      dieWidthUm = fab.slots.${tapeout.fabSlot}.w;
+      dieHeightUm = fab.slots.${tapeout.fabSlot}.h;
+    };
+  };
+
+  fabToolNodes = lib.optionalAttrs (fabPrecheckTool && fab != null && fab ? precheck) {
+    "fab-precheck-tool" = callPackage ./signoff/fabPrecheckTool.nix { inherit mkCheck; } {
+      name = "${name}-fab-precheck-tool";
+      inherit pdk gds topCell;
+      inherit (fab) precheck;
+      slot = tapeout.fabSlot;
+    };
+  };
+
+  padLinkNodes = lib.optionalAttrs (padPowerLink && (pdk.ioPowerCells or null) != null) {
+    "pad-power-link" = callPackage ./signoff/padPowerLink.nix { inherit mkCheck common; } {
+      name = "${name}-pad-power-link";
+      inherit pdk gds topCell;
+      inherit (tapeout.cells.top) def netlist;
+    };
+  };
 
   xorNodes = lib.optionalAttrs xor {
     "streamout-magic-top" = callPackage ./signoff/streamoutMagic.nix { inherit mkCheck; } {
@@ -121,15 +156,35 @@ let
   };
 
   nodes =
-    gdsNodes // drcNodes // antennaNodes // xorNodes // extractNodes // lvsNodes // klayoutLvsNodes;
+    gdsNodes
+    // fabNodes
+    // fabToolNodes
+    // padLinkNodes
+    // drcNodes
+    // antennaNodes
+    // xorNodes
+    // extractNodes
+    // lvsNodes
+    // klayoutLvsNodes;
   gating =
     lib.attrNames gdsNodes
+    ++ lib.attrNames fabNodes
+    ++ lib.attrNames fabToolNodes
+    ++ lib.attrNames padLinkNodes
     ++ lib.optionals gatingDrc (lib.attrNames drcNodes ++ lib.attrNames antennaNodes)
     ++ lib.attrNames xorNodes
     ++ lib.attrNames extractNodes
     ++ lib.attrNames lvsNodes
     ++ lib.attrNames klayoutLvsNodes;
 in
+assert lib.assertMsg (!(fabPrecheck && fab != null) || (tapeout.fabSlot or null) != null)
+  "mkVerify: fab-precheck needs the die size of the fab slot. Set fabSlot on the tapeout, or fabPrecheck = false.";
+assert lib.assertMsg
+  (!(fabPrecheckTool && fab != null && fab ? precheck) || (tapeout.fabSlot or null) != null)
+  "mkVerify: the fab precheck program needs the slot. Set fabSlot on the tapeout, or fabPrecheckTool = false.";
+assert lib.assertMsg (lib.all (t: lib.elem t (pdk.drcTables or [ ]))
+  klayoutDrcExclude
+) "mkVerify: klayoutDrcExclude of the fab names a tag that is not in pdk.drcTables";
 assert lib.assertMsg (lib.all (
   d:
   lib.elem d [

@@ -54,6 +54,7 @@ stdenvNoCC.mkDerivation {
     pdkPath = "share/pdk/${variant}";
     techLef = "techlef/${cellLib}__nom.tlef";
     ioLib = "sky130_fd_io";
+    extractFullLibs = [ ];
     sramLib = "sky130_sram_macros";
     klayoutDrcOptions = {
       feol = "true";

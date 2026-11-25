@@ -62,6 +62,23 @@ stdenvNoCC.mkDerivation {
     pdkPath = "share/pdk/${variant}";
     techLef = "techlef/${cellLib}__nom.tlef";
     ioLib = "gf180mcu_fd_io";
+    # Libs that Magic extracts from their GDS layout for LVS. The other hard libs stay abstract.
+    extractFullLibs = [ "gf180mcu_fd_io" ];
+    # Power pad cells and the name of the supply pin of each. The pad link check follows the metal from the
+    # first layer of the stack upward.
+    ioPowerCells = {
+      gf180mcu_fd_io__dvdd = "DVDD";
+      gf180mcu_fd_io__dvss = "DVSS";
+    };
+    ioPowerLinkStack = [
+      "Metal2"
+      "Via2"
+      "Metal3"
+      "Via3"
+      "Metal4"
+      "Via4"
+      "Metal5"
+    ];
     sramLib = "gf180mcu_fd_ip_sram";
     # Options for the gf180mcu.drc deck. gf180mcuD has 5 metal layers and an 11K top metal option.
     # drcKlayout.nix adds decks=<tag> for each drcTables entry.

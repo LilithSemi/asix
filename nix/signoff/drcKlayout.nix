@@ -1,4 +1,4 @@
-# Full-chip KLayout DRC nodes: one node per deck tag in drcTables, or the whole deck.
+# Full-chip KLayout DRC nodes: one node per deck tag in drcTables except the excluded ones, or the whole deck.
 # Each entry of pdk.klayoutExtraDrc adds a node that runs an asix deck for rules the PDK deck lacks.
 {
   lib,
@@ -11,6 +11,7 @@
   pdk,
   gds,
   topCell,
+  exclude ? [ ],
 }:
 assert lib.assertMsg (
   pdk.tech.klayoutDrcDeck or null != null
@@ -18,7 +19,8 @@ assert lib.assertMsg (
 let
   pdkRoot = "${pdk}/${pdk.pdkPath}";
   deck = pdk.tech.klayoutDrcDeck or null;
-  tables = pdk.drcTables or [ ];
+  allTables = pdk.drcTables or [ ];
+  tables = lib.subtractLists exclude allTables;
   deckOptions = lib.concatStringsSep " " (
     lib.mapAttrsToList (k: v: "-rd ${k}=${v}") (pdk.klayoutDrcOptions or { })
   );
@@ -95,8 +97,11 @@ let
       '';
     };
 in
+assert lib.assertMsg (
+  allTables == [ ] || tables != [ ]
+) "drcKlayout: the exclude list removes every deck tag of the PDK";
 (
-  if tables == [ ] then
+  if allTables == [ ] then
     { "drc-klayout-deck" = deckNode { suffix = "deck"; }; }
   else
     lib.listToAttrs (

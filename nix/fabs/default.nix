@@ -1,3 +1,4 @@
+{ callPackage }:
 {
-  wafer-space = import ./wafer-space.nix;
+  wafer-space = callPackage ./wafer-space.nix { };
 }

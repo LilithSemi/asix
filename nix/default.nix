@@ -47,5 +47,5 @@ in
   mkTapeout = callPackage ./mkTapeout.nix { inherit streamoutKlayout; };
   mkVerify = callPackage ./mkVerify.nix { inherit mkCheck collect; };
   checkPdk = callPackage ./checkPdk.nix { };
-  fabs = import ./fabs;
+  fabs = callPackage ./fabs { };
 }

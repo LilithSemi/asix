@@ -11,6 +11,7 @@
 #     pdk = gf180mcu-pdk;
 #     fab = asix.fabs.wafer-space.gf180mcuD;   # optional, adds seal ring and ID cell
 #     sealRing = true;            # PDK seal ring when the fab draws none, false turns it off
+#     clockPort = "clk";          # top level clock port for the generated SDC
 #     coreMarginUm = 26;          # die edge to PnR die, at least the PDK ring margin
 #     clockPeriodNs = 20;
 #     # Optional hierarchical hardening
@@ -50,6 +51,7 @@ lib.extendMkDerivation {
     "libCorner"
     "techLef"
     "clockPeriodNs"
+    "clockPort"
     "coreUtilization"
     "macros"
     "macroUtilization"
@@ -78,6 +80,7 @@ lib.extendMkDerivation {
       libCorner ? pdk.libCorner or "",
       techLef ? pdk.techLef or "",
       clockPeriodNs ? 20,
+      clockPort ? "clk",
       coreUtilization ? 0.5,
       macros ? [ ],
       macroUtilization ? 0.6,
@@ -107,6 +110,14 @@ lib.extendMkDerivation {
     assert lib.assertMsg (
       fabSlot == null || fab.slots ? ${fabSlot}
     ) "mkTapeout: fab ${fab.name} has no slot ${toString fabSlot}";
+    assert lib.assertMsg
+      (
+        fabSlot == null
+        ||
+          (dieWidthUm == null || dieWidthUm == fab.slots.${fabSlot}.w)
+          && (dieHeightUm == null || dieHeightUm == fab.slots.${fabSlot}.h)
+      )
+      "mkTapeout: dieWidthUm and dieHeightUm must match slot ${toString fabSlot} of fab ${fab.name}, or be left out";
 
     let
       isHierarchical = macros != [ ];
@@ -320,7 +331,7 @@ lib.extendMkDerivation {
           )}
 
           cat > constraints.sdc << EOF
-          create_clock [get_ports clk] -name clk -period ${toString clockPeriodNs}
+          create_clock [get_ports ${clockPort}] -name clk -period ${toString clockPeriodNs}
           set_input_delay 0 -clock clk [all_inputs]
           set_output_delay 0 -clock clk [all_outputs]
           EOF
@@ -421,8 +432,6 @@ lib.extendMkDerivation {
     assert lib.assertMsg (
       coreMarginUm == null || doSealRing
     ) "mkTapeout: coreMarginUm has no effect without the PDK seal ring";
-    assert lib.assertMsg (!(doSealRing && fabRules ? idCell))
-      "mkTapeout: the fab ID cell sits at the die corner, on top of the PDK seal ring. The fab needs its own sealRing.";
     builtins.removeAttrs args [
       "ip"
       "topCell"
@@ -431,6 +440,7 @@ lib.extendMkDerivation {
       "libCorner"
       "techLef"
       "clockPeriodNs"
+      "clockPort"
       "coreUtilization"
       "macros"
       "macroUtilization"
@@ -508,7 +518,11 @@ lib.extendMkDerivation {
           ${
             lib.optionalString (fabRules ? sealRing) ''SEAL_WIDTH_UM="${toString fabRules.sealRing.width}"''
           } \
-          ${lib.optionalString (fabRules ? idCell) ''ID_CELL="${fabRules.idCell}"''} \
+          ${
+            lib.optionalString (
+              fabRules ? idCells
+            ) "ID_CELLS=${lib.escapeShellArg (builtins.toJSON fabRules.idCells)}"
+          } \
           QT_QPA_PLATFORM=offscreen \
           klayout -b -r ${./scripts/fab_finalize.py} \
             2>&1 | tee -a klayout.log
@@ -598,9 +612,12 @@ lib.extendMkDerivation {
           libCorner
           techLef
           fab
+          fabSlot
           topCell
           analogGdsPaths
           doFill
+          effectiveDieWidthUm
+          effectiveDieHeightUm
           clockPeriodNs
           coreUtilization
           topSynth
