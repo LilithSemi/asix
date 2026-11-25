@@ -36,6 +36,7 @@ let
   verilogs = lib.concatMapStringsSep " " (c: c.netlist) (
     lib.attrValues (lib.filterAttrs (_: c: c.kind == "macro") cells) ++ [ cells.top ]
   );
+  inlineCells = lib.optional ((pdk.antennaCell or null) != null) pdk.antennaCell;
   options = lib.concatStringsSep " " (
     lib.mapAttrsToList (k: v: "-rd ${k}=${v}") (pdk.klayoutLvsOptions or { })
   );
@@ -72,7 +73,7 @@ mkCheck {
     done
 
     python3 -I ${../scripts/signoff/klayout/verilog_to_spice.py} \
-      report/schematic.spice ${topCell} "$CDLS" ${verilogs} || {
+      report/schematic.spice ${topCell} "$CDLS" "${lib.concatStringsSep " " inlineCells}" ${verilogs} || {
       echo "FAIL: schematic conversion failed"
       exit 1
     }

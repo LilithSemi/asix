@@ -66,7 +66,13 @@ stdenvNoCC.mkDerivation {
       klayoutDrcDeck = "libs.tech/klayout/drc/${variant}_mr.drc";
       klayoutLvs = "libs.tech/klayout/lvs/run_lvs.py";
       klayoutDefMap = null;
+      klayoutFiller = null;
+      klayoutSealRing = null;
     };
+    sealRingOptions = { };
+    sealRingMarginUm = 0;
+    klayoutExtraDrc = { };
+    antennaCell = null;
     tileLayerAdjustments = { };
     topLayerAdjustments = { };
     drcTables = [ ];

@@ -1,0 +1,42 @@
+# GF180MCU dummy metal rules DM.2a and DM.4 to DM.7.
+#
+# The open deck leaves DM.4 to DM.7 out. Its code is commented out in
+# rule_decks/dummy_metal.rb. It checks DM.2b (0.98 um) but not DM.2a (1.2 um).
+#
+# Input variables: input, report, topcell and threads.
+# Metal1 uses Poly2 as the previous layer, as the fill script does.
+# The layers are fixed to 5LM and the 11K top metal. Metal5 has no subsequent
+# layer, and MetalTop is not checked.
+
+threads($threads.to_i) if $threads
+source($input, $topcell)
+report("GF180MCU dummy metal DM.2a and DM.4 to DM.7", $report)
+
+drawn = {
+  :poly2 => input(30, 0),
+  1 => input(34, 0),
+  2 => input(36, 0),
+  3 => input(42, 0),
+  4 => input(46, 0),
+  5 => input(81, 0),
+}
+dummy = {
+  1 => input(34, 4),
+  2 => input(36, 4),
+  3 => input(42, 4),
+  4 => input(46, 4),
+  5 => input(81, 4),
+}
+
+(1..5).each do |n|
+  dummy[n].space(1.2.um, projection).output("DM#{n}.2a", "DM#{n}.2a : Dummy metal space: 1.2")
+  previous = n == 1 ? drawn[:poly2] : drawn[n - 1]
+  dummy[n].separation(previous, 1.um, euclidian).output("DM#{n}.5", "DM#{n}.5 : Space to previous metal layer: 1")
+  dummy[n].and(previous).output("DM#{n}.7", "DM#{n}.7 : No overlap with previous metal layer")
+
+  next if n == 5
+
+  following = drawn[n + 1]
+  dummy[n].separation(following, 1.um, euclidian).output("DM#{n}.4", "DM#{n}.4 : Space to subsequent metal layer: 1")
+  dummy[n].and(following).output("DM#{n}.6", "DM#{n}.6 : No overlap with subsequent metal layer")
+end

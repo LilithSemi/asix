@@ -44,6 +44,10 @@ stdenvNoCC.mkDerivation {
     for s in ${lib.concatStringsSep " " srcs}; do
       tar --zstd -xf $s -C $out/share/pdk ${variant}
     done
+    # The script spaces dummy Metal5 by 2 um for the 30K top metal (DM.2c). The 11K top metal takes 1.2 um (DM.2a), as the lower metals.
+    chmod u+w $out/share/pdk/${variant}/libs.tech/klayout/tech/scripts/fill_metal.rb
+    substituteInPlace $out/share/pdk/${variant}/libs.tech/klayout/tech/scripts/fill_metal.rb \
+      --replace-fail '"Metal5" => 2' '"Metal5" => 1.2'
     runHook postInstall
   '';
 
@@ -68,11 +72,13 @@ stdenvNoCC.mkDerivation {
       mim_option = "B";
     };
     # Options for the gf180mcu.lvs deck. combine stays off. With combine=true the SRAM comparison does not finish.
+    # purge removes the empty antenna circuit that the layout holds. A connection mismatch stays.
     klayoutLvsOptions = {
       run_mode = "deep";
       metal_top = "11K";
       metal_level = "5LM";
       mim_option = "B";
+      purge = "true";
     };
     tech = {
       magicrc = "libs.tech/magic/${variant}.magicrc";
@@ -80,7 +86,23 @@ stdenvNoCC.mkDerivation {
       klayoutDrcDeck = "libs.tech/klayout/tech/drc/gf180mcu.drc";
       klayoutLvs = "libs.tech/klayout/tech/lvs/gf180mcu.lvs";
       klayoutDefMap = "libs.tech/klayout/tech/gf180mcu.map";
+      klayoutFiller = "libs.tech/klayout/tech/scripts/fill_all.rb";
+      # Directory with the seal ring PCell package.
+      klayoutSealRing = "libs.tech/klayout/tech/pymacros";
     };
+    # The seal ring PCell: package, library and cell name.
+    sealRingPcell = {
+      module = "sealring_cells";
+      library = "gf180mcu_sealring";
+      cell = "sealring";
+    };
+    # PCell options for the seal ring. The ring is 16 um wide.
+    sealRingOptions = {
+      metal_level = "Metal5";
+      sealring_type = "bonding";
+    };
+    # Ring width plus 10 um spacing to the design (GR.2).
+    sealRingMarginUm = 26;
     # Per-layer routing capacity adjustments (0.0 = full, 1.0 = blocked)
     tileLayerAdjustments = { };
     topLayerAdjustments = { };
@@ -90,7 +112,7 @@ stdenvNoCC.mkDerivation {
     };
     # Deck tags to run as separate nodes. Each metal, via, dummy and slot tag gates on metal_level,
     # and metaltop_30k gates on metal_top. Tags that do nothing at 5LM and 11K are left out.
-    # antenna and density are not run here.
+    # antenna and density have their own lists.
     drcTables = [
       "comp"
       "contact"
@@ -144,6 +166,14 @@ stdenvNoCC.mkDerivation {
       "mslot4"
       "mslot5"
     ];
+    # Rules that the open deck lacks. The decks are asix scripts that mkVerify runs as DRC nodes.
+    klayoutExtraDrc = {
+      dummy-metal = ../../nix/scripts/signoff/klayout/gf180mcu_dummy_metal.drc;
+    };
+    # The antenna diode cell. The LVS deck extracts these diodes in the parent cell.
+    antennaCell = "${cellLib}__antenna";
+    klayoutAntennaDecks = [ "antenna" ];
+    klayoutDensityDecks = [ "density" ];
     # LEF layer name -> GDS layer/datatype mapping for KLayout DEF->GDS
     lefGdsLayers = {
       Poly2 = {

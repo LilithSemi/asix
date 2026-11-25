@@ -21,6 +21,8 @@ Environment variables:
 """
 
 import os
+import sys
+
 import pya
 
 gds_file = os.environ["GDS_FILE"]
@@ -37,8 +39,8 @@ layout.read(gds_file)
 
 top = layout.cell(top_cell_name)
 if top is None:
-    print(f"ERROR: Top cell '{top_cell_name}' not found")
-    exit(1)
+    print(f"ERROR: Top cell '{top_cell_name}' not found", flush=True)
+    sys.exit(1)
 
 dbu = layout.dbu
 

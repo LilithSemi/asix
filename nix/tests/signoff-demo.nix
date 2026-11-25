@@ -20,8 +20,8 @@ let
     ip = callPackage ./ip { inherit sram; };
     topCell = "lvs_demo";
     pdk = gf180mcu-pdk;
-    dieWidthUm = 600;
-    dieHeightUm = 600;
+    dieWidthUm = if sram then 700 else 300;
+    dieHeightUm = if sram then 700 else 300;
     clockPeriodNs = 20;
   };
   swapped = runCommand "lvs_demo_swapped_pwr.v" { } ''
@@ -34,13 +34,14 @@ let
   '';
   dffSwapped = runCommand "lvs_demo_dffswap" { } ''
     mkdir $out
-    awk -v nets=$out/nets '
+    awk -v nets=$out/nets -v insts=$out/insts '
       BEGIN { n = 0 }
       NR == FNR {
         if ($0 ~ /__dff[a-z]*_[0-9]+ [^ ]+ \(\.D\(/ && n < 2) {
           match($0, /\.D\([^)]*\)/)
           d[n] = substr($0, RSTART, RLENGTH)
           line[n] = FNR
+          inst[n] = $2
           cur = n++
         } else if (cur != "" && $0 ~ /^ *\.Q\(/) {
           match($0, /\([^)]*\)/)
@@ -56,6 +57,7 @@ let
         for (i = 0; i < 2; i++) {
           print substr(d[i], 4, length(d[i]) - 4) > nets
           print q[i] > nets
+          print inst[i] > insts
         }
       }
     ' ${tapeout.cells.top.netlist} ${tapeout.cells.top.netlist} > $out/netlist.v
@@ -119,6 +121,20 @@ if broken || logic then
           echo "lvs.log reports matching netlists" >&2
           exit 1
         fi
+        ${lib.optionalString logic ''
+          # The unmatched instances of the top circuit must be the two swapped flops.
+          for id in $(sed -n '/^ X(lvs_demo LVS_DEMO /,$p' $lvs/report/xref.txt \
+            | sed -n 's/^   X([^ ]* \([0-9]*\) 0)$/\1/p'); do
+            sed -n '/^ X(LVS_DEMO$/,/^ )$/p' $lvs/report/lvs.lvsdb \
+              | sed -n "s/^  X($id [^ ]* I(\(.*\))\$/\1/p" | tr -d "'"
+          done | tr a-z A-Z | sort > found
+          tr a-z A-Z < ${dffSwapped}/insts | sort > wanted
+          if [ ! -s found ] || ! cmp -s found wanted; then
+            echo "unmatched instances are not the swapped flops" >&2
+            cat found wanted >&2
+            exit 1
+          fi
+        ''}
       ''}
       touch $out
     ''

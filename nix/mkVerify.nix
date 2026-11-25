@@ -7,6 +7,8 @@
 #     tapeout = myTapeout;
 #     drc = [ "klayout" ];
 #     gatingDrc = true;
+#     antenna = true; # antenna-klayout when the PDK has deck tags
+#     density = true; # density-klayout when the PDK has deck tags
 #     xor = true;
 #     lvs = "netgen"; # or "klayout", or null
 #   }
@@ -29,6 +31,8 @@
   xor ? true,
   xorIgnoreLayers ? [ ],
   gatingDrc ? true,
+  antenna ? true,
+  density ? true,
 }:
 let
   pdk = tapeout.pdk;
@@ -60,6 +64,13 @@ let
         nodeArgs // { name = "${name}-drc-magic"; }
       );
     };
+
+  # Built when the PDK lists antenna or density deck tags. They gate like DRC.
+  adAll = callPackage ./signoff/antennaDensityKlayout.nix { inherit mkCheck common; } nodeArgs;
+  antennaNodes = lib.optionalAttrs (lib.elem "klayout" drc) (
+    lib.optionalAttrs antenna (lib.filterAttrs (n: _: n == "antenna-klayout") adAll)
+    // lib.optionalAttrs density (lib.filterAttrs (n: _: n == "density-klayout") adAll)
+  );
 
   xorNodes = lib.optionalAttrs xor {
     "streamout-magic-top" = callPackage ./signoff/streamoutMagic.nix { inherit mkCheck; } {
@@ -109,10 +120,11 @@ let
     };
   };
 
-  nodes = gdsNodes // drcNodes // xorNodes // extractNodes // lvsNodes // klayoutLvsNodes;
+  nodes =
+    gdsNodes // drcNodes // antennaNodes // xorNodes // extractNodes // lvsNodes // klayoutLvsNodes;
   gating =
     lib.attrNames gdsNodes
-    ++ lib.optionals gatingDrc (lib.attrNames drcNodes)
+    ++ lib.optionals gatingDrc (lib.attrNames drcNodes ++ lib.attrNames antennaNodes)
     ++ lib.attrNames xorNodes
     ++ lib.attrNames extractNodes
     ++ lib.attrNames lvsNodes
@@ -125,6 +137,15 @@ assert lib.assertMsg (lib.all (
     "magic"
   ]
 ) drc) "mkVerify: drc takes klayout and magic";
+assert lib.assertMsg
+  (
+    lib.elem "klayout" drc
+    || !(
+      (antenna && (pdk.klayoutAntennaDecks or [ ]) != [ ])
+      || (density && (pdk.klayoutDensityDecks or [ ]) != [ ])
+    )
+  )
+  "mkVerify: antenna and density run from the KLayout deck. Add klayout to drc, or set antenna = false and density = false.";
 assert lib.assertMsg ((tapeout.analogGdsPaths or [ ]) == [ ] || (lvs != "netgen" && !xor))
   "mkVerify: netgen LVS and xor read the GDS before the analog merge. Use lvs = \"klayout\" or null, and xor = false, with analog GDS.";
 assert lib.assertMsg (lib.elem lvs [
@@ -139,6 +160,7 @@ assert lib.assertMsg (lib.elem lvs [
       pdk
       topCell
       nodes
+      gating
       ;
   };
 })

@@ -10,10 +10,17 @@
 #     topCell = "MySoC";
 #     pdk = gf180mcu-pdk;
 #     fab = asix.fabs.wafer-space.gf180mcuD;   # optional, adds seal ring and ID cell
+#     sealRing = true;            # PDK seal ring when the fab draws none, false turns it off
+#     coreMarginUm = 26;          # die edge to PnR die, at least the PDK ring margin
 #     clockPeriodNs = 20;
 #     # Optional hierarchical hardening
 #     macros = [ "Core" "Cache" ];
 #   }
+#
+# With the PDK seal ring, the PnR die is the die inset by the margin on each side.
+# It is smaller than the die by 2 x margin (52 um for gf180mcu), and all PnR
+# coordinates move by the margin. The ring needs dieWidthUm and dieHeightUm
+# (or a fabSlot). Without them, set sealRing = false.
 #
 # Outputs:
 #   $out/<top>_final.def: Routed layout (DEF)
@@ -49,6 +56,9 @@ lib.extendMkDerivation {
     "macroHaloUm"
     "fab"
     "fabSlot"
+    "fill"
+    "sealRing"
+    "coreMarginUm"
     "dieWidthUm"
     "dieHeightUm"
     "placementDensity"
@@ -74,6 +84,9 @@ lib.extendMkDerivation {
       macroHaloUm ? 10,
       fab ? null,
       fabSlot ? null,
+      fill ? true,
+      sealRing ? true,
+      coreMarginUm ? null,
       dieWidthUm ? null,
       dieHeightUm ? null,
       placementDensity ? 0.5,
@@ -155,6 +168,28 @@ lib.extendMkDerivation {
               )
             )
           );
+
+      # The PDK seal ring goes in unless the fab draws its own. The design area then
+      # starts designMarginUm inside the die, so the ring and its spacing rules stay clear.
+      sealCfg = pdk.tech.klayoutSealRing or null;
+      doSealRing = sealRing && sealCfg != null && !(fabRules ? sealRing);
+      sealMarginUm = pdk.sealRingMarginUm or 0;
+      designMarginUm =
+        if !doSealRing then
+          0
+        else if coreMarginUm == null then
+          sealMarginUm
+        else
+          coreMarginUm;
+
+      fillScript = pdk.tech.klayoutFiller or null;
+      doFill = fill && fillScript != null;
+      # The fill script tests a flag with "if $Name", so any string counts as true. A false option stays out.
+      fillOptions = lib.concatStringsSep " " (
+        lib.mapAttrsToList (k: v: "-rd ${k}=${if v == true then "true" else toString v}") (
+          lib.filterAttrs (_: v: v != false && v != "false") (pdk.klayoutFillerOptions or { })
+        )
+      );
 
       # Build a single macro
       mkMacro =
@@ -301,7 +336,9 @@ lib.extendMkDerivation {
           export PLACEMENT_DENSITY="${toString placementDensity}"
           export DROUTE_END_ITER="${toString detailedRouteIter}"
           ${lib.optionalString (userWidthUm != null && userHeightUm != null) ''
-            export DIE_AREA="0 0 ${toString userWidthUm} ${toString userHeightUm}"
+            export DIE_AREA="${toString designMarginUm} ${toString designMarginUm} ${
+              toString (userWidthUm - designMarginUm)
+            } ${toString (userHeightUm - designMarginUm)}"
           ''}
           ${lib.concatStringsSep "\n" (
             lib.mapAttrsToList (layer: adj: "export LAYER_ADJ_${layer}=\"${toString adj}\"") layerAdjustments
@@ -374,6 +411,18 @@ lib.extendMkDerivation {
           };
         };
     in
+    assert lib.assertMsg (!doSealRing || (effectiveDieWidthUm != null && effectiveDieHeightUm != null))
+      "mkTapeout: the PDK seal ring needs the die size. Set dieWidthUm and dieHeightUm, or a fabSlot, or set sealRing = false.";
+    assert lib.assertMsg (!doSealRing || designMarginUm >= sealMarginUm)
+      "mkTapeout: coreMarginUm ${toString coreMarginUm} um is below the ${toString sealMarginUm} um that the seal ring and its spacing rules need. Raise coreMarginUm, or set sealRing = false.";
+    assert lib.assertMsg (
+      !doSealRing || (userWidthUm > 2 * designMarginUm && userHeightUm > 2 * designMarginUm)
+    ) "mkTapeout: the die is too small for a ${toString designMarginUm} um margin on each side";
+    assert lib.assertMsg (
+      coreMarginUm == null || doSealRing
+    ) "mkTapeout: coreMarginUm has no effect without the PDK seal ring";
+    assert lib.assertMsg (!(doSealRing && fabRules ? idCell))
+      "mkTapeout: the fab ID cell sits at the die corner, on top of the PDK seal ring. The fab needs its own sealRing.";
     builtins.removeAttrs args [
       "ip"
       "topCell"
@@ -388,6 +437,9 @@ lib.extendMkDerivation {
       "macroHaloUm"
       "fab"
       "fabSlot"
+      "fill"
+      "sealRing"
+      "coreMarginUm"
       "dieWidthUm"
       "dieHeightUm"
       "placementDensity"
@@ -407,15 +459,37 @@ lib.extendMkDerivation {
       buildPhase = ''
         runHook preBuild
 
+        set -o pipefail
+
         cp ${topStreamout}/${topCell}.gds ${topStreamout}/klayout.log .
         chmod u+w ${topCell}.gds klayout.log
+
+        ${lib.optionalString doSealRing ''
+          echo "=== Seal ring ==="
+          GDS_FILE="${topCell}.gds" \
+          TOP_CELL="${topCell}" \
+          DIE_W_UM="${toString effectiveDieWidthUm}" \
+          DIE_H_UM="${toString effectiveDieHeightUm}" \
+          SEAL_MARGIN_UM="${toString sealMarginUm}" \
+          SEAL_PYMACROS="${pdk}/${pdk.pdkPath}/${sealCfg}" \
+          SEAL_MODULE="${pdk.sealRingPcell.module}" \
+          SEAL_LIBRARY="${pdk.sealRingPcell.library}" \
+          SEAL_CELL="${pdk.sealRingPcell.cell}" \
+          SEAL_PARAMS=${lib.escapeShellArg (builtins.toJSON (pdk.sealRingOptions or { }))} \
+          QT_QPA_PLATFORM=offscreen \
+          klayout -b -r ${./scripts/seal_ring.py} \
+            2>&1 | tee -a klayout.log
+        ''}
 
         echo "=== Stamp Nix store path ==="
 
         GDS_FILE="${topCell}.gds" \
         STAMP_TEXT="$out" \
+        TOP_CELL="${topCell}" \
         LAYER="${toString (pdk.commentLayer.layer or 236)}" \
         DATATYPE="${toString (pdk.commentLayer.datatype or 0)}" \
+        X_OFFSET="${toString ((if doSealRing then sealMarginUm else 0) + 50)}" \
+        Y_OFFSET="${toString ((if doSealRing then sealMarginUm else 0) + 50)}" \
         QT_QPA_PLATFORM=offscreen \
         klayout -b -r ${./scripts/stamp_text.py} \
           2>&1 | tee -a klayout.log
@@ -444,14 +518,40 @@ lib.extendMkDerivation {
           echo "=== Merge analog GDS ==="
           if [ -f "${ip}/klayout/gds_merge.py" ]; then
             QT_QPA_PLATFORM=offscreen \
-            klayout -b -r ${ip}/klayout/gds_merge.py 2>&1 | tee -a klayout.log || true
+            klayout -b -r ${ip}/klayout/gds_merge.py 2>&1 | tee -a klayout.log
+          else
+            echo "mkTapeout: ${ip}/klayout/gds_merge.py is missing, analog GDS not merged"
           fi
+        ''}
+
+        ${lib.optionalString doFill ''
+          echo "=== Fill ==="
+          QT_QPA_PLATFORM=offscreen \
+          klayout -b -zz \
+            -r "${pdk}/${pdk.pdkPath}/${fillScript}" \
+            -rd input="${topCell}.gds" \
+            -rd output="${topCell}_fill.gds" \
+            -rd threads=$NIX_BUILD_CORES \
+            ${fillOptions} \
+            2>&1 | tee -a klayout.log
+          if [ ! -s "${topCell}_fill.gds" ]; then
+            echo "mkTapeout: fill wrote no GDS" >&2
+            exit 1
+          fi
+          mv "${topCell}_fill.gds" "${topCell}.gds"
+
+          echo "=== Prune empty fill cells ==="
+          GDS_FILE="${topCell}.gds" \
+          TOP_CELL="${topCell}" \
+          QT_QPA_PLATFORM=offscreen \
+          klayout -b -r ${./scripts/prune_top_cells.py} \
+            2>&1 | tee -a klayout.log
         ''}
 
         echo "=== DRC ==="
         if [ -f "${ip}/klayout/drc.py" ]; then
           QT_QPA_PLATFORM=offscreen \
-          klayout -b -r ${ip}/klayout/drc.py 2>&1 | tee -a klayout.log || true
+          klayout -b -r ${ip}/klayout/drc.py 2>&1 | tee -a klayout.log
         fi
 
         runHook postBuild
@@ -500,6 +600,7 @@ lib.extendMkDerivation {
           fab
           topCell
           analogGdsPaths
+          doFill
           clockPeriodNs
           coreUtilization
           topSynth

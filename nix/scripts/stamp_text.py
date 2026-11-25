@@ -6,85 +6,106 @@ DRC or signal integrity.
 
 Environment variables:
   GDS_FILE   - path to input GDS file (modified in-place)
+  TOP_CELL   - name of the cell that receives the text
   STAMP_TEXT - text string to stamp
   LAYER      - (optional) GDS layer number, default 236
   DATATYPE   - (optional) GDS datatype, default 0
-  FONT_SIZE  - (optional) text height in microns, default 80
-  X_OFFSET   - (optional) X position in microns from left edge, default 50
-  Y_OFFSET   - (optional) Y position in microns from top edge, default 50
+  FONT_SIZE  - (optional) largest text height in microns, default 80
+  X_OFFSET   - (optional) distance in microns from the left and right edges, default 50
+  Y_OFFSET   - (optional) distance in microns from the top and bottom edges, default 50
 """
 
 import os
+import sys
 
 import pya
 
 gds_file = os.environ["GDS_FILE"]
 stamp_text = os.environ["STAMP_TEXT"]
+top_name = os.environ["TOP_CELL"]
 layer_num = int(os.environ.get("LAYER", "236"))
 datatype = int(os.environ.get("DATATYPE", "0"))
-font_height_um = float(os.environ.get("FONT_SIZE", "80"))
+max_font_um = float(os.environ.get("FONT_SIZE", "80"))
+MIN_FONT_UM = 8.0
 x_offset = float(os.environ.get("X_OFFSET", "50"))
 y_offset = float(os.environ.get("Y_OFFSET", "50"))
 
 layout = pya.Layout()
 layout.read(gds_file)
 
-# Find top cell (largest bounding box)
-top_cell = None
-best_area = 0
-for ci in range(layout.cells()):
-    c = layout.cell(ci)
-    bbox = c.bbox()
-    area = bbox.width() * bbox.height()
-    if area > best_area:
-        best_area = area
-        top_cell = c
-
+top_cell = layout.cell(top_name)
 if top_cell is None:
-    print("Warning: No cells found, skipping text stamp")
-else:
-    li = layout.layer(layer_num, datatype)
-    dbu = layout.dbu
-    die_bbox = top_cell.bbox()
-    available_w_um = (die_bbox.width() * dbu) - 2 * x_offset
+    print(f"ERROR: top cell {top_name} not found in {gds_file}", flush=True)
+    sys.exit(1)
 
-    gen = pya.TextGenerator.default_generator()
+li = layout.layer(layer_num, datatype)
+dbu = layout.dbu
+die_bbox = top_cell.bbox()
+limit = pya.Box(
+    die_bbox.left + int(x_offset / dbu),
+    die_bbox.bottom + int(y_offset / dbu),
+    die_bbox.right - int(x_offset / dbu),
+    die_bbox.top - int(y_offset / dbu),
+)
+available_w_um = limit.width() * dbu
+available_h_um = limit.height() * dbu
 
-    # Probe a single character to measure width
-    probe = gen.text("X", dbu, font_height_um)
-    char_w_um = probe.bbox().width() * dbu
+if available_w_um <= 0 or available_h_um <= 0:
+    print("ERROR: the die is smaller than the stamp offsets", flush=True)
+    sys.exit(1)
 
-    # Split text into lines that fit within the available die width
-    if char_w_um > 0:
-        chars_per_line = max(1, int(available_w_um / (char_w_um * 1.1)))
-    else:
-        chars_per_line = len(stamp_text)
+gen = pya.TextGenerator.default_generator()
 
+
+def render(font_um):
+    # Wrap the text to the available width and stack the lines from the top
     lines = []
-    for i in range(0, len(stamp_text), chars_per_line):
-        lines.append(stamp_text[i : i + chars_per_line])
-
-    # Render each line and stack top-down from the top of the die
-    line_spacing_um = font_height_um * 1.4
-    anchor_x_dbu = die_bbox.left + int(x_offset / dbu)
-    anchor_y_dbu = die_bbox.top - int(y_offset / dbu)
-
+    line = ""
+    for ch in stamp_text:
+        if (
+            line
+            and gen.text(line + ch, dbu, font_um).bbox().width() * dbu > available_w_um
+        ):
+            lines.append(line)
+            line = ""
+        line += ch
+    lines.append(line)
+    regions = []
     for i, line in enumerate(lines):
-        text_region = gen.text(line, dbu, font_height_um)
-        text_bbox = text_region.bbox()
+        region = gen.text(line, dbu, font_um)
+        region.move(
+            limit.left - region.bbox().left,
+            limit.top - region.bbox().top - int(i * font_um * 1.4 / dbu),
+        )
+        regions.append(region)
+    return lines, regions
 
-        dx = anchor_x_dbu - text_bbox.left
-        dy = anchor_y_dbu - text_bbox.top - int(i * line_spacing_um / dbu)
-        text_region.move(dx, dy)
 
-        top_cell.shapes(li).insert(text_region)
+# Reduce the font until the text is inside the die offsets on all sides
+font_height_um = max_font_um
+while True:
+    lines, regions = render(font_height_um)
+    if all(
+        limit.contains(r.bbox().p1) and limit.contains(r.bbox().p2) for r in regions
+    ):
+        break
+    font_height_um *= 0.9
+    if font_height_um < MIN_FONT_UM:
+        print(
+            f"ERROR: the stamp does not fit in {available_w_um:.0f} x "
+            f"{available_h_um:.0f} um",
+            flush=True,
+        )
+        sys.exit(1)
 
-    tmp_file = gds_file + ".tmp.gds"
-    layout.write(tmp_file)
-    os.replace(tmp_file, gds_file)
+for region in regions:
+    top_cell.shapes(li).insert(region)
 
-    total_h = len(lines) * line_spacing_um
-    print(
-        f"Stamped {len(lines)} line(s) on layer {layer_num}/{datatype}, "
-        f"height {font_height_um:.0f} um/line, total {total_h:.0f} um tall"
-    )
+tmp_file = gds_file + ".tmp.gds"
+layout.write(tmp_file)
+os.replace(tmp_file, gds_file)
+
+print(
+    f"Stamped {len(lines)} line(s) on layer {layer_num}/{datatype}, "
+    f"height {font_height_um:.0f} um/line"
+)

@@ -1,4 +1,5 @@
 # Full-chip KLayout DRC nodes: one node per deck tag in drcTables, or the whole deck.
+# Each entry of pdk.klayoutExtraDrc adds a node that runs an asix deck for rules the PDK deck lacks.
 {
   lib,
   mkCheck,
@@ -48,8 +49,8 @@ let
           echo "FAIL: KLayout DRC deck exited with status $S"
           exit 1
         }
-        if [ ! -f report/${suffix}.xml ]; then
-          echo "FAIL: KLayout DRC deck wrote no report"
+        if ! grep -q "</report-database>" report/${suffix}.xml 2>/dev/null; then
+          echo "FAIL: KLayout DRC deck wrote no complete report"
           exit 1
         fi
         N=$(grep -c "<value>" report/${suffix}.xml || true)
@@ -57,6 +58,39 @@ let
           echo "PASS 0 ${suffix} clean" > status
         else
           echo "FAIL $N ${suffix} violations" > status
+        fi
+      '';
+    };
+  # An asix deck reports one item per violation, and the category names the rule.
+  extraNode =
+    { suffix, file }:
+    mkCheck {
+      name = "${name}-drc-klayout-${suffix}";
+      nativeBuildInputs = [ klayout ];
+      script = ''
+        ${klayoutEnv}
+        klayout -b -zz \
+          -r "${file}" \
+          -rd input="${gds}" \
+          -rd report="$PWD/report/${suffix}.xml" \
+          -rd topcell=${topCell} \
+          -rd threads=$NIX_BUILD_CORES \
+          2>&1 | tee report/${suffix}.log || {
+          S=''${PIPESTATUS[0]}
+          echo "FAIL: KLayout ${suffix} deck exited with status $S"
+          exit 1
+        }
+        if ! grep -q "</report-database>" report/${suffix}.xml 2>/dev/null; then
+          echo "FAIL: KLayout ${suffix} deck wrote no complete report"
+          exit 1
+        fi
+        N=$(grep -c "<item>" report/${suffix}.xml || true)
+        if [ "$N" = 0 ]; then
+          echo "PASS 0 ${suffix} clean" > status
+        else
+          RULES=$(sed -n '/<items>/,$p' report/${suffix}.xml \
+            | grep -o "<category>[^<]*" | sed "s/<category>//; s/'//g" | sort -u | tr '\n' ' ')
+          echo "FAIL $N ${suffix} violations: $RULES" > status
         fi
       '';
     };
@@ -75,3 +109,10 @@ in
       }) tables
     )
 )
+// lib.mapAttrs' (n: file: {
+  name = "drc-klayout-${n}";
+  value = extraNode {
+    suffix = n;
+    inherit file;
+  };
+}) (pdk.klayoutExtraDrc or { })

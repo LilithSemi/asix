@@ -26,6 +26,8 @@ mkCheck {
     tops = [c for c in layout.each_cell() if c.is_top()]
     if not tops:
         errors.append("no top cell")
+    if len(tops) > 1:
+        errors.append(f"{len(tops)} top cells: " + " ".join(sorted(c.name for c in tops)))
     for tc in tops:
         box = tc.bbox()
         print(f"top cell {tc.name}: {box.width() / 1000:.1f} x {box.height() / 1000:.1f} um")

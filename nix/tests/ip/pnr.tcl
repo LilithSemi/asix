@@ -21,11 +21,33 @@ if { [info exists ::env(RC_TCL)] } {
 
 set die $::env(DIE_AREA)
 lassign $die dx0 dy0 dx1 dy1
-set margin 10
+set halo $::env(MACRO_HALO)
+
+# The core is a block in the middle of the PnR die. It holds the logic and the SRAM.
+set block [ord::get_db_block]
+set dbu [$block getDbUnitsPerMicron]
+set logic_area 0.0
+foreach inst [$block getInsts] {
+  set master [$inst getMaster]
+  if { ![$master isBlock] } {
+    set logic_area [expr $logic_area + double([$master getWidth]) * [$master getHeight] / $dbu / $dbu]
+  }
+}
+set logic_side [expr max(80.0, sqrt($logic_area / $::env(UTILIZATION)))]
+set core_w $logic_side
+set core_h $logic_side
+if { $with_sram } {
+  set sram_master [[ord::get_db] findMaster $sram]
+  set sram_w [expr [$sram_master getWidth] / double($dbu)]
+  set sram_h [expr [$sram_master getHeight] / double($dbu)]
+  set core_w [expr $sram_w + 2 * $halo + $logic_side]
+  set core_h [expr max($sram_h + 2 * $halo, $logic_side)]
+}
+set cx0 [expr int(($dx0 + $dx1 - $core_w) / 2)]
+set cy0 [expr int(($dy0 + $dy1 - $core_h) / 2)]
 initialize_floorplan \
   -die_area $die \
-  -core_area [list [expr $dx0 + $margin] [expr $dy0 + $margin] \
-    [expr $dx1 - $margin] [expr $dy1 - $margin]] \
+  -core_area [list $cx0 $cy0 [expr $cx0 + ceil($core_w)] [expr $cy0 + ceil($core_h)]] \
   -site $::env(SITE_NAME)
 make_tracks
 
@@ -33,10 +55,10 @@ foreach name [array names ::env LAYER_ADJ_*] {
   set_global_routing_layer_adjustment [string range $name 10 end] $::env($name)
 }
 
-# The SRAM signal pins face the bottom edge, so the macro sits near the bottom.
+# The SRAM signal pins face the bottom edge, so the macro sits at the bottom left of the core.
 if { $with_sram } {
-  place_macro -macro_name u_sram -location {80 40} -orientation R0
-  set halo $::env(MACRO_HALO)
+  place_macro -macro_name u_sram -location [list [expr $cx0 + $halo] [expr $cy0 + $halo]] \
+    -orientation R0
   cut_rows -halo_width_x $halo -halo_width_y $halo
 }
 
@@ -54,8 +76,8 @@ global_connect
 set_voltage_domain -name CORE -power VDD -ground VSS
 define_pdn_grid -name stdcell -voltage_domains CORE -pins {Metal4 Metal5}
 add_pdn_stripe -grid stdcell -layer Metal1 -width 0.6 -followpins
-add_pdn_stripe -grid stdcell -layer Metal4 -width 1.6 -pitch 153.6 \
-  -offset 16.32 -spacing 1.7 -starts_with POWER
+add_pdn_stripe -grid stdcell -layer Metal4 -width 1.6 -pitch 40 \
+  -offset 10 -spacing 1.7 -starts_with POWER
 add_pdn_stripe -grid stdcell -layer Metal5 -width 1.6 -pitch 153.18 \
   -offset 16.65 -spacing 1.7 -starts_with POWER
 add_pdn_connect -grid stdcell -layers {Metal1 Metal4}
@@ -70,6 +92,9 @@ pdngen
 
 set_placement_padding -global -left 1 -right 1
 global_placement -density $::env(PLACEMENT_DENSITY) -skip_io
+# The pins sit on the bottom edge, next to the SRAM pins.
+set_io_pin_constraint -direction input -region bottom:*
+set_io_pin_constraint -direction output -region bottom:*
 place_pins -hor_layers Metal3 -ver_layers Metal2
 global_placement -density $::env(PLACEMENT_DENSITY)
 detailed_placement
@@ -84,10 +109,17 @@ detailed_placement
 
 set_routing_layers -signal Metal2-Metal5 -clock Metal2-Metal5
 global_route -congestion_iterations 50 -allow_congestion
+set diode ${cell_prefix}__antenna
+repair_antennas $diode -iterations 3 -ratio_margin 10 -allow_congestion
+estimate_parasitics -global_routing
 detailed_route -droute_end_iter $::env(DROUTE_END_ITER)
+for { set i 0 } { $i < 3 && [check_antennas] } { incr i } {
+  if { ![repair_antennas $diode -ratio_margin 10 -allow_congestion] } { break }
+  detailed_route -droute_end_iter $::env(DROUTE_END_ITER)
+}
 check_antennas
 
-filler_placement ${cell_prefix}__fill_*
+filler_placement [list ${cell_prefix}__fillcap_* ${cell_prefix}__fill_*]
 check_placement
 global_connect
 

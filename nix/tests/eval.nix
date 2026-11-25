@@ -15,6 +15,10 @@ let
     fabSlot = "0p5x0p5";
   };
   pnr = t.topPnr.buildPhase;
+  die = {
+    dieWidthUm = 1400;
+    dieHeightUm = 1400;
+  };
   wrongPdk =
     builtins.tryEval
       (asix.mkTapeout {
@@ -45,9 +49,17 @@ assert lib.assertMsg (
   let
     v = asix.mkVerify { tapeout = t; };
     deck = v.nodes."drc-klayout-metal1".buildPhase;
-    tableNodes = lib.filterAttrs (n: _: lib.hasPrefix "drc-klayout-" n) v.nodes;
+    extraNames = map (n: "drc-klayout-${n}") (lib.attrNames gf180mcu-pdk.klayoutExtraDrc);
+    tableNodes = lib.filterAttrs (
+      n: _: lib.hasPrefix "drc-klayout-" n && !(lib.elem n extraNames)
+    ) v.nodes;
+    skyV = asix.mkVerify { tapeout = asix.mkTapeout skyNoFab; };
   in
   v.nodes ? "gds-check"
+  && v.nodes ? "drc-klayout-dummy-metal"
+  && lib.elem "drc-klayout-dummy-metal" v.gating
+  && lib.hasInfix "gf180mcu_dummy_metal.drc" v.nodes."drc-klayout-dummy-metal".buildPhase
+  && !(lib.any (lib.hasInfix "dummy-metal") (lib.attrNames skyV.nodes))
   && !(v.nodes ? "drc-klayout-deck")
   && lib.hasInfix "metal_level=5LM" deck
   && lib.hasInfix "-rd decks=metal1" deck
@@ -65,6 +77,7 @@ assert lib.assertMsg (
   let
     m = asix.mkTapeout {
       ip = emptyDirectory;
+      inherit (die) dieWidthUm dieHeightUm;
       pdk = gf180mcu-pdk;
       macros = [ "Core" ];
     };
@@ -80,6 +93,7 @@ assert lib.assertMsg (
   let
     nl = asix.mkTapeout {
       ip = emptyDirectory;
+      inherit (die) dieWidthUm dieHeightUm;
       pdk = gf180mcu-pdk.overrideAttrs (o: {
         passthru = o.passthru // {
           ioLib = null;
@@ -100,6 +114,47 @@ assert lib.assertMsg (
   && lib.hasInfix "sky130A_mr.drc" v.nodes."drc-klayout-deck".buildPhase
   && !(lib.hasInfix "Fab finalize" st.buildPhase)
 ) "sky130 verify or no-fab path wrong";
+assert lib.assertMsg (
+  let
+    v = asix.mkVerify { tapeout = t; };
+    vOff = asix.mkVerify {
+      tapeout = t;
+      antenna = false;
+      density = false;
+    };
+    sky = asix.mkVerify { tapeout = asix.mkTapeout skyNoFab; };
+  in
+  lib.hasInfix "-rd decks=antenna" v.nodes."antenna-klayout".buildPhase
+  && lib.hasInfix "-rd decks=density" v.nodes."density-klayout".buildPhase
+  && !(vOff.nodes ? "antenna-klayout")
+  && !(vOff.nodes ? "density-klayout")
+  && !(sky.nodes ? "antenna-klayout")
+  && !(sky.nodes ? "density-klayout")
+  && lib.elem "antenna-klayout" v.gating
+  && lib.elem "density-klayout" v.gating
+  && !(builtins.tryEval
+    (asix.mkVerify {
+      tapeout = t;
+      drc = [ "magic" ];
+    }).name
+  ).success
+) "antenna and density nodes wrong";
+assert lib.assertMsg (
+  let
+    st = asix.mkTapeout skyNoFab;
+    noFill = asix.mkTapeout {
+      ip = emptyDirectory;
+      inherit (die) dieWidthUm dieHeightUm;
+      pdk = gf180mcu-pdk;
+      fill = false;
+    };
+  in
+  lib.hasInfix "=== Fill ===" t.buildPhase
+  && lib.hasInfix "fill_all.rb" t.buildPhase
+  && lib.hasInfix "prune_top_cells.py" t.buildPhase
+  && !(lib.hasInfix "=== Fill ===" noFill.buildPhase)
+  && !(lib.hasInfix "=== Fill ===" st.buildPhase)
+) "fill step wrong";
 assert lib.assertMsg (
   let
     v = asix.mkVerify { tapeout = t; };
@@ -129,6 +184,7 @@ assert lib.assertMsg (
   let
     nl = asix.mkTapeout {
       ip = emptyDirectory;
+      inherit (die) dieWidthUm dieHeightUm;
       pdk = gf180mcu-pdk.overrideAttrs (o: {
         passthru = o.passthru // {
           ioLib = null;
@@ -144,6 +200,7 @@ assert lib.assertMsg (
   let
     m = asix.mkTapeout {
       ip = emptyDirectory;
+      inherit (die) dieWidthUm dieHeightUm;
       pdk = gf180mcu-pdk;
       macros = [ "m" ];
     };
@@ -227,4 +284,119 @@ assert lib.assertMsg (
   in
   !bad.success && !badXor.success && ok.success
 ) "analog GDS with netgen LVS or xor was accepted";
+assert lib.assertMsg (
+  let
+    analogT = asix.mkTapeout {
+      ip = emptyDirectory;
+      inherit (die) dieWidthUm dieHeightUm;
+      pdk = gf180mcu-pdk;
+      analogGdsPaths = [ "/analog.gds" ];
+    };
+    idx = s: builtins.stringLength (builtins.head (lib.splitString s analogT.buildPhase));
+  in
+  idx "=== Merge analog GDS ===" < idx "=== Fill ==="
+) "fill runs before the analog merge";
+assert lib.assertMsg (
+  let
+    optT = asix.mkTapeout {
+      ip = emptyDirectory;
+      inherit (die) dieWidthUm dieHeightUm;
+      pdk = gf180mcu-pdk.overrideAttrs (o: {
+        passthru = o.passthru // {
+          klayoutFillerOptions = {
+            Keep = true;
+            Text = "yes";
+            Off = false;
+            OffString = "false";
+          };
+        };
+      });
+    };
+  in
+  lib.hasInfix "-rd Keep=true" optT.buildPhase
+  && lib.hasInfix "-rd Text=yes" optT.buildPhase
+  && !(lib.hasInfix "-rd Off" optT.buildPhase)
+) "false filler options reach the fill script";
+assert lib.assertMsg (
+  let
+    v = asix.mkVerify {
+      tapeout = t;
+      lvs = "klayout";
+    };
+  in
+  lib.hasInfix "\"gf180mcu_fd_sc_mcu7t5v0__antenna\"" v.nodes."lvs-klayout-top".buildPhase
+  && gf180mcu-pdk.antennaCell == "gf180mcu_fd_sc_mcu7t5v0__antenna"
+  && sky130-pdk.antennaCell == null
+) "klayout lvs does not take the antenna cell from the PDK";
+assert lib.assertMsg (
+  let
+    ring =
+      args:
+      asix.mkTapeout (
+        {
+          ip = emptyDirectory;
+          pdk = gf180mcu-pdk;
+        }
+        // args
+      );
+    r = ring die;
+    chainFab = removeAttrs fab [
+      "sealRing"
+      "idCell"
+    ];
+    analogR = ring (
+      die
+      // {
+        fab = chainFab;
+        analogGdsPaths = [ "/analog.gds" ];
+      }
+    );
+    idOnRing = builtins.tryEval (ring (die // { fab = removeAttrs fab [ "sealRing" ]; })).drvPath;
+    marginOff =
+      builtins.tryEval
+        (ring (
+          die
+          // {
+            sealRing = false;
+            coreMarginUm = 30;
+          }
+        )).drvPath;
+    idx = s: builtins.stringLength (builtins.head (lib.splitString s analogR.buildPhase));
+    off = ring (die // { sealRing = false; });
+    wide = ring (die // { coreMarginUm = 30; });
+    tooNarrow = builtins.tryEval (ring (die // { coreMarginUm = 20; })).drvPath;
+    noDie = builtins.tryEval (ring { }).drvPath;
+    tinyDie =
+      builtins.tryEval
+        (ring {
+          dieWidthUm = 40;
+          dieHeightUm = 40;
+        }).drvPath;
+    sky = asix.mkTapeout (
+      {
+        ip = emptyDirectory;
+        pdk = sky130-pdk;
+      }
+      // die
+    );
+  in
+  lib.hasInfix "=== Seal ring ===" r.buildPhase
+  && lib.hasInfix "seal_ring.py" r.buildPhase
+  && lib.hasInfix ''DIE_AREA="26 26 1374 1374"'' r.topPnr.buildPhase
+  && idx "=== Seal ring ===" < idx "=== Stamp Nix store path ==="
+  && idx "=== Stamp Nix store path ===" < idx "=== Fab finalize ==="
+  && idx "=== Fab finalize ===" < idx "=== Merge analog GDS ==="
+  && idx "=== Merge analog GDS ===" < idx "=== Fill ==="
+  && idx "=== Fill ===" < idx "=== Prune empty fill cells ==="
+  && !idOnRing.success
+  && !marginOff.success
+  && !(lib.hasInfix "=== Seal ring ===" off.buildPhase)
+  && lib.hasInfix ''DIE_AREA="0 0 1400 1400"'' off.topPnr.buildPhase
+  && lib.hasInfix ''DIE_AREA="30 30 1370 1370"'' wide.topPnr.buildPhase
+  && !(lib.hasInfix "=== Seal ring ===" t.buildPhase)
+  && !(lib.hasInfix "=== Seal ring ===" sky.buildPhase)
+  && !tooNarrow.success
+  && !noDie.success
+  && !tinyDie.success
+) "seal ring step wrong";
 runCommand "asix-eval-tests" { } "touch $out"

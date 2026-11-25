@@ -1,10 +1,12 @@
 """Write a SPICE netlist for the KLayout LVS schematic.
 
-Usage: verilog_to_spice.py OUT.spice TOP "CDL1 CDL2 ..." VERILOG...
+Usage: verilog_to_spice.py OUT.spice TOP "CDL1 CDL2 ..." "CELL1 CELL2 ..." VERILOG...
 
 The Verilog files hold the powered netlists of the top cell and the macros.
 The CDL files hold the library cells. Fill, tap and endcap cells are dropped.
 Only library cells that the design uses are copied.
+The cells in the fourth argument hold only diodes that the LVS deck extracts in
+the parent cell. The schematic holds those diodes in the parent cell too.
 """
 
 import re
@@ -12,6 +14,10 @@ import sys
 
 DROP = re.compile(r"__(fill|filltie|endcap|tap|tapvpwrvgnd)(_|$)")
 LAYOUT_HINT = re.compile(r"\s\$[A-Za-z]+=.*$")
+# Library CDL writes diode area and perimeter as bare values. The KLayout SPICE reader needs names.
+DIODE_POSITIONAL = re.compile(
+    r"^([Dd]\S*\s+\S+\s+\S+\s+\S+)\s+([0-9.eE+-]+[a-zA-Z]*)\s+([0-9.eE+-]+[a-zA-Z]*)\s*$"
+)
 
 
 def logical_lines(path):
@@ -19,6 +25,7 @@ def logical_lines(path):
     with open(path) as f:
         for raw in f:
             line = LAYOUT_HINT.sub("", raw.rstrip("\n"))
+            line = DIODE_POSITIONAL.sub(r"\1 AREA=\2 PJ=\3", line)
             if line.startswith("+") and out:
                 out[-1] += " " + line[1:].strip()
             else:
@@ -129,7 +136,8 @@ def parse_ports(text):
 
 def main():
     out_path, top, cdl_paths = sys.argv[1], sys.argv[2], sys.argv[3].split()
-    modules = parse_modules(sys.argv[4:])
+    inline = set(sys.argv[4].split())
+    modules = parse_modules(sys.argv[5:])
     if top not in modules:
         sys.exit(f"FAIL: top module {top} not found")
     cdl = read_cdl(cdl_paths)
@@ -146,7 +154,6 @@ def main():
                 continue
             if cell not in order:
                 sys.exit(f"FAIL: {cell} ({inst}) has no CDL or module definition")
-            used.add(cell)
             nets = []
             for pin in order[cell]:
                 base, _, idx = pin.partition("[")
@@ -160,6 +167,17 @@ def main():
                     nets.append(f"{expr}[{idx}")
                 else:
                     nets.append(expr)
+            if cell in inline and cell in cdl:
+                net_of = dict(zip(order[cell], nets))
+                for body in cdl[cell]["lines"][1:]:
+                    words = body.split()
+                    if words and words[0][0] in "Dd":
+                        words[0] = f"D{inst}_{words[0]}"
+                        words[1] = net_of[words[1]]
+                        words[2] = net_of[words[2]]
+                        lines.append(" ".join(words))
+                continue
+            used.add(cell)
             lines.append(f"X{inst} {' '.join(nets)} {cell}")
         lines.append(".ENDS")
 

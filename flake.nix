@@ -66,6 +66,7 @@
           signoff-demo = pkgs.callPackage ./nix/tests/signoff-demo.nix { };
           signoff-demo-broken = pkgs.callPackage ./nix/tests/signoff-demo.nix { broken = true; };
           signoff-demo-broken-logic = pkgs.callPackage ./nix/tests/signoff-demo.nix { logic = true; };
+          signoff-demo-nosram-netgen = pkgs.callPackage ./nix/tests/signoff-demo.nix { sram = false; };
           signoff-demo-klayout = pkgs.callPackage ./nix/tests/signoff-demo.nix {
             lvs = "klayout";
             sram = false;
