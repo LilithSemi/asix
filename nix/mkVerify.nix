@@ -84,7 +84,12 @@ let
   fabNodes = lib.optionalAttrs (fabPrecheck && fab != null) {
     "fab-precheck" = callPackage ./signoff/fabPrecheck.nix { inherit mkCheck common; } {
       name = "${name}-fab-precheck";
-      inherit fab gds topCell;
+      inherit
+        fab
+        gds
+        topCell
+        lvs
+        ;
       dieWidthUm = fab.slots.${tapeout.fabSlot}.w;
       dieHeightUm = fab.slots.${tapeout.fabSlot}.h;
     };

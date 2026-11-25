@@ -15,6 +15,18 @@ let
     fabSlot = "0p5x0p5";
   };
   pnr = t.topPnr.buildPhase;
+  lvsOf =
+    lvs: fabData:
+    import ../signoff/fabLvsLine.nix {
+      fab = fabData;
+      inherit lvs;
+    };
+  lvsFab = fab // {
+    lvs = {
+      required = true;
+      tools = [ "netgen" ];
+    };
+  };
   die = {
     dieWidthUm = 1400;
     dieHeightUm = 1400;
@@ -506,4 +518,30 @@ assert lib.assertMsg (
   && !slotNeeded.success
   && !(sky.nodes ? "fab-precheck")
 ) "fab data, ID cells or fab-precheck node wrong";
+assert lib.assertMsg (
+  lvsOf "netgen" lvsFab == {
+    ok = true;
+    line = "LVS with netgen as required by wafer-space";
+  }
+  &&
+    lvsOf null lvsFab == {
+      ok = false;
+      line = "wafer-space requires LVS with netgen, mkVerify lvs is off";
+    }
+  &&
+    lvsOf "klayout" lvsFab == {
+      ok = false;
+      line = "wafer-space requires LVS with netgen, mkVerify lvs is klayout";
+    }
+  &&
+    lvsOf null fab == {
+      ok = true;
+      line = "LVS not required by wafer-space, mkVerify lvs is off";
+    }
+  && (asix.mkVerify {
+    tapeout = t;
+    lvs = null;
+  }).nodes
+    ? "fab-precheck"
+) "fab LVS rule wrong";
 runCommand "asix-eval-tests" { } "touch $out"

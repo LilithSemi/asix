@@ -126,6 +126,14 @@ in
     ];
     # The wafer.space precheck runs the KLayout deck as "all,-antenna,-density,-cup".
     klayoutDrcExclude = [ "cup" ];
+    # The wafer.space precheck runs no LVS and the submission text only recommends signoff checks.
+    lvs = {
+      required = false;
+      tools = [
+        "netgen"
+        "klayout"
+      ];
+    };
     dbu = 0.001;
   };
 }

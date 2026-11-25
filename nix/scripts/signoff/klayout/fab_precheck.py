@@ -7,6 +7,8 @@ Environment variables:
   DIE_H_UM   - die height in um
   FAB_JSON   - fab rules as JSON: dbu, forbiddenLayers, sealRingLayer (or sealRing)
                and idCells
+  LVS_OK     - 1 when the LVS rule of the fab is met, empty when not
+  LVS_LINE   - text of the LVS result
   STATUS     - path of the status file to write
   REPORT     - path of the report file to write
 """
@@ -22,6 +24,8 @@ top_name = os.environ["TOP_CELL"]
 die_w = float(os.environ["DIE_W_UM"])
 die_h = float(os.environ["DIE_H_UM"])
 fab = json.loads(os.environ["FAB_JSON"])
+lvs_ok = os.environ["LVS_OK"] == "1"
+lvs_line = os.environ["LVS_LINE"]
 
 layout = pya.Layout()
 layout.read(gds_path)
@@ -128,6 +132,8 @@ else:
         region.merged_semantics = False
         zero += region.with_area(0, 1, False).count()
     check(zero == 0, "no zero area polygons", f"{zero} polygons without area")
+
+check(lvs_ok, lvs_line, lvs_line)
 
 with open(os.environ["REPORT"], "w") as f:
     f.write("\n".join(report) + "\n")

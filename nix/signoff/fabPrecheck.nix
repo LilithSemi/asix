@@ -1,5 +1,5 @@
 # Fab rule check on the final GDS: top cell, origin, die size, dbu, forbidden layers,
-# seal ring layer, ID cells and polygons without area.
+# seal ring layer, ID cells, polygons without area and the LVS rule of the fab.
 {
   lib,
   mkCheck,
@@ -13,8 +13,10 @@
   topCell,
   dieWidthUm,
   dieHeightUm,
+  lvs ? null,
 }:
 let
+  lvsRule = import ./fabLvsLine.nix { inherit fab lvs; };
   rules = {
     inherit (fab) dbu;
     forbiddenLayers = fab.forbiddenLayers or [ ];
@@ -32,6 +34,8 @@ mkCheck {
     TOP_CELL="${topCell}" \
     DIE_W_UM="${toString dieWidthUm}" \
     DIE_H_UM="${toString dieHeightUm}" \
+    LVS_OK="${if lvsRule.ok then "1" else ""}" \
+    LVS_LINE=${lib.escapeShellArg lvsRule.line} \
     FAB_JSON=${lib.escapeShellArg (builtins.toJSON rules)} \
     STATUS="$PWD/status" \
     REPORT="$PWD/report/fab-precheck.txt" \
