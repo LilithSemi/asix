@@ -80,6 +80,44 @@ stdenvNoCC.mkDerivation {
       "Metal5"
     ];
     sramLib = "gf180mcu_fd_ip_sram";
+    # Wire RC for the PnR estimate, from the PDK LibreLane config. Resistance in ohm per um and capacitance
+    # in pF per um, as strings with the digits of that file. Via values are the nominal corner.
+    layersRc = {
+      Metal2 = {
+        res = "2.25636E-01";
+        cap = "1.35357E-04";
+      };
+      Metal3 = {
+        res = "2.25636E-01";
+        cap = "1.46141E-04";
+      };
+      Metal4 = {
+        res = "2.25636E-01";
+        cap = "1.50688E-04";
+      };
+      Metal5 = {
+        res = "5.85545E-02";
+        cap = "1.55595E-04";
+      };
+    };
+    viasR = {
+      Via1 = "4.5";
+      Via2 = "4.5";
+      Via3 = "4.5";
+      Via4 = "4.5";
+    };
+    wireRcLayers = {
+      signal = [
+        "Metal2"
+        "Metal3"
+        "Metal4"
+      ];
+      clock = [
+        "Metal2"
+        "Metal3"
+        "Metal4"
+      ];
+    };
     # Options for the gf180mcu.drc deck. gf180mcuD has 5 metal layers and an 11K top metal option.
     # drcKlayout.nix adds decks=<tag> for each drcTables entry.
     klayoutDrcOptions = {

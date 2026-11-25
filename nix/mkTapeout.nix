@@ -122,6 +122,9 @@ lib.extendMkDerivation {
     let
       isHierarchical = macros != [ ];
 
+      rcTclText = import ./lib/rcTcl.nix { inherit lib; } pdk;
+      rcTcl = if rcTclText == null then null else builtins.toFile "rc.tcl" rcTclText;
+
       pdkEnv = import ./lib/pdkEnv.nix { inherit lib; } {
         inherit
           pdk
@@ -236,6 +239,7 @@ lib.extendMkDerivation {
               export CELL_LEF_DIR="${libsRef}/lef"
               export SITE_NAME="${pdk.siteName or "unit"}"
               export TILE_UTIL="${toString macroUtilization}"
+              ${lib.optionalString (rcTcl != null) "export RC_TCL=\"${rcTcl}\""}
               ${lib.concatStringsSep "\n" (
                 lib.mapAttrsToList (layer: adj: "export LAYER_ADJ_${layer}=\"${toString adj}\"") layerAdjustments
               )}
@@ -341,6 +345,7 @@ lib.extendMkDerivation {
           export CELL_LEF_DIR="${libsRef}/lef"
           export SYNTH_V="${topSynth}/${topCell}_synth.v"
           export SDC_FILE="constraints.sdc"
+          ${lib.optionalString (rcTcl != null) "export RC_TCL=\"${rcTcl}\""}
           export SITE_NAME="${pdk.siteName or "unit"}"
           export UTILIZATION="${toString coreUtilization}"
           export MACRO_HALO="${toString macroHaloUm}"
@@ -618,6 +623,7 @@ lib.extendMkDerivation {
           doFill
           effectiveDieWidthUm
           effectiveDieHeightUm
+          rcTcl
           clockPeriodNs
           coreUtilization
           topSynth

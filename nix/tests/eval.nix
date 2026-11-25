@@ -44,6 +44,23 @@ assert lib.assertMsg (lib.hasInfix "techlef/gf180mcu_fd_sc_mcu7t5v0__nom.tlef" p
   "tech LEF path wrong";
 assert lib.assertMsg (lib.hasInfix ''DIE_AREA="26 26 1910 2505"'' pnr)
   "slot minus seal ring margin wrong";
+assert lib.assertMsg (
+  let
+    rc = builtins.readFile t.rcTcl;
+    skyT = asix.mkTapeout skyNoFab;
+  in
+  lib.hasInfix "set_layer_rc -layer Metal2 -resistance 2.25636E-01 -capacitance 1.35357E-04\n" rc
+  && lib.hasInfix "set_layer_rc -via Via1 -resistance 4.5\n" rc
+  && lib.hasInfix ''set_wire_rc -signal -layers "Metal2 Metal3 Metal4"'' rc
+  && lib.hasInfix ''set_wire_rc -clock -layers "Metal2 Metal3 Metal4"'' rc
+  && !lib.hasInfix "read_" rc
+  && lib.hasInfix (builtins.unsafeDiscardStringContext "export RC_TCL=\"${t.rcTcl}\"") (
+    builtins.unsafeDiscardStringContext pnr
+  )
+  &&
+    builtins.readFile skyT.rcTcl == "set_wire_rc -signal -layer met2\nset_wire_rc -clock -layer met5\n"
+  && lib.hasInfix "export RC_TCL=" skyT.topPnr.buildPhase
+) "rc.tcl text or RC_TCL export wrong";
 assert lib.assertMsg (!wrongPdk.success) "fab and PDK mismatch was accepted";
 assert lib.assertMsg (!slotWithoutFab.success) "fabSlot without fab was accepted";
 assert lib.assertMsg (

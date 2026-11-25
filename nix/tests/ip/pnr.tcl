@@ -14,6 +14,9 @@ link_design $top
 read_sdc $::env(SDC_FILE)
 
 if { [info exists ::env(RC_TCL)] } {
+  set rc_fh [open $::env(RC_TCL)]
+  puts [read $rc_fh]
+  close $rc_fh
   source $::env(RC_TCL)
 } else {
   set_wire_rc -layer Metal2

@@ -56,6 +56,13 @@ stdenvNoCC.mkDerivation {
     ioLib = "sky130_fd_io";
     extractFullLibs = [ ];
     sramLib = "sky130_sram_macros";
+    # The PDK LibreLane config has no layer RC values, so the tech LEF values stay in use.
+    layersRc = null;
+    viasR = null;
+    wireRcLayers = {
+      signal = [ "met2" ];
+      clock = [ "met5" ];
+    };
     klayoutDrcOptions = {
       feol = "true";
       beol = "true";
