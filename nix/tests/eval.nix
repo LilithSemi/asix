@@ -625,4 +625,46 @@ assert lib.assertMsg (
       (asix.mkTapeout (ttArgs // { fabBlock = "micro"; })).topPnr.buildPhase
   )
 ) "micro block rules wrong";
+assert lib.assertMsg (
+  let
+    v = asix.mkVerify {
+      tapeout = ttTapeout;
+      fabPrecheckTool = false;
+    };
+    micro = asix.mkVerify {
+      tapeout = asix.mkTapeout (ttArgs // { fabBlock = "micro"; });
+      fabPrecheckTool = false;
+    };
+    node = v.nodes."fab-precheck".buildPhase;
+  in
+  lib.hasInfix ''DIE_W_UM="${toString tt.blocks."1x1".w}"'' node
+  && lib.hasInfix ''DIE_H_UM="${toString tt.blocks."1x1".h}"'' node
+  && lib.hasInfix "TEMPLATE_DEF=" node
+  && lib.hasInfix ''DIE_W_UM="${toString tt.blocks.micro.w}"'' micro.nodes."fab-precheck".buildPhase
+  && !(v.nodes ? "fab-precheck-tool")
+  && v.nodes ? "antenna-klayout"
+  && !(v.nodes ? "density-klayout")
+) "block fab fab-precheck node wrong";
+assert lib.assertMsg (
+  let
+    err = import ../signoff/fabPrecheckToolError.nix;
+  in
+  lib.hasInfix "block fab kind" (err {
+    fabKind = "block";
+    fabPrecheckTool = true;
+  })
+  &&
+    err {
+      fabKind = "block";
+      fabPrecheckTool = false;
+    } == null
+  &&
+    err {
+      fabKind = "die";
+      fabPrecheckTool = true;
+    } == null
+) "fabPrecheckTool message for a block fab wrong";
+assert lib.assertMsg (
+  !(builtins.tryEval (asix.mkVerify { tapeout = ttTapeout; }).drvPath).success
+) "fabPrecheckTool with a block fab was accepted";
 runCommand "asix-eval-tests" { } "touch $out"

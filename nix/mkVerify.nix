@@ -11,7 +11,7 @@
 #     density = true; # density-klayout when the PDK has deck tags
 #     xor = true;
 #     lvs = "netgen"; # or "klayout", or null
-#     fabPrecheck = true; # fab-precheck, and fab-precheck-tool when the fab has a precheck program
+#     fabPrecheck = true; # fab-precheck, and fab-precheck-tool when a die fab has a precheck program
 #     padPowerLink = true; # pad-power-link when the PDK lists power pad cells
 #   }
 #
@@ -74,28 +74,49 @@ let
 
   # Built when the PDK lists antenna or density deck tags. They gate like DRC.
   adAll = callPackage ./signoff/antennaDensityKlayout.nix { inherit mkCheck common; } nodeArgs;
+  # The fab list can name the antenna and density decks too. A fab that adds fill after its
+  # precheck excludes density.
   antennaNodes = lib.optionalAttrs (lib.elem "klayout" drc) (
-    lib.optionalAttrs antenna (lib.filterAttrs (n: _: n == "antenna-klayout") adAll)
-    // lib.optionalAttrs density (lib.filterAttrs (n: _: n == "density-klayout") adAll)
+    lib.optionalAttrs (antenna && !lib.elem "antenna" klayoutDrcExclude) (
+      lib.filterAttrs (n: _: n == "antenna-klayout") adAll
+    )
+    // lib.optionalAttrs (density && !lib.elem "density" klayoutDrcExclude) (
+      lib.filterAttrs (n: _: n == "density-klayout") adAll
+    )
   );
 
   fab = tapeout.fab or null;
+  fabKind = if fab == null then null else fab.kind or "die";
+  isBlock = fabKind == "block";
+  fabToolError = import ./signoff/fabPrecheckToolError.nix { inherit fabKind fabPrecheckTool; };
   klayoutDrcExclude = fab.klayoutDrcExclude or [ ];
   fabNodes = lib.optionalAttrs (fabPrecheck && fab != null) {
-    "fab-precheck" = callPackage ./signoff/fabPrecheck.nix { inherit mkCheck common; } {
-      name = "${name}-fab-precheck";
-      inherit
-        fab
-        gds
-        topCell
-        lvs
-        ;
-      dieWidthUm = fab.slots.${tapeout.fabSlot}.w;
-      dieHeightUm = fab.slots.${tapeout.fabSlot}.h;
-    };
+    "fab-precheck" = callPackage ./signoff/fabPrecheck.nix { inherit mkCheck common; } (
+      {
+        name = "${name}-fab-precheck";
+        inherit
+          fab
+          gds
+          topCell
+          lvs
+          ;
+      }
+      // (
+        if isBlock then
+          {
+            block = fab.blocks.${tapeout.fabBlock} // tapeout.blockRules;
+            inherit (tapeout) layerMap;
+          }
+        else
+          {
+            dieWidthUm = fab.slots.${tapeout.fabSlot}.w;
+            dieHeightUm = fab.slots.${tapeout.fabSlot}.h;
+          }
+      )
+    );
   };
 
-  fabToolNodes = lib.optionalAttrs (fabPrecheckTool && fab != null && fab ? precheck) {
+  fabToolNodes = lib.optionalAttrs (fabPrecheckTool && fab != null && !isBlock && fab ? precheck) {
     "fab-precheck-tool" = callPackage ./signoff/fabPrecheckTool.nix { inherit mkCheck; } {
       name = "${name}-fab-precheck-tool";
       inherit pdk gds topCell;
@@ -182,14 +203,27 @@ let
     ++ lib.attrNames lvsNodes
     ++ lib.attrNames klayoutLvsNodes;
 in
-assert lib.assertMsg (!(fabPrecheck && fab != null) || (tapeout.fabSlot or null) != null)
+assert lib.assertMsg (fabToolError == null) fabToolError;
+assert lib.assertMsg
+  (!(fabPrecheck && fab != null && !isBlock) || (tapeout.fabSlot or null) != null)
   "mkVerify: fab-precheck needs the die size of the fab slot. Set fabSlot on the tapeout, or fabPrecheck = false.";
+assert lib.assertMsg (!(fabPrecheck && isBlock) || (tapeout.fabBlock or null) != null)
+  "mkVerify: fab-precheck needs the block size. Set fabBlock on the tapeout, or fabPrecheck = false.";
 assert lib.assertMsg
   (!(fabPrecheckTool && fab != null && fab ? precheck) || (tapeout.fabSlot or null) != null)
   "mkVerify: the fab precheck program needs the slot. Set fabSlot on the tapeout, or fabPrecheckTool = false.";
-assert lib.assertMsg (lib.all (t: lib.elem t (pdk.drcTables or [ ]))
-  klayoutDrcExclude
-) "mkVerify: klayoutDrcExclude of the fab names a tag that is not in pdk.drcTables";
+assert lib.assertMsg
+  (lib.all (
+    t:
+    lib.elem t (
+      (pdk.drcTables or [ ])
+      ++ [
+        "antenna"
+        "density"
+      ]
+    )
+  ) klayoutDrcExclude)
+  "mkVerify: klayoutDrcExclude of the fab names a tag that is not in pdk.drcTables, antenna or density";
 assert lib.assertMsg (lib.all (
   d:
   lib.elem d [

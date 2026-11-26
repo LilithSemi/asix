@@ -718,6 +718,7 @@ lib.extendMkDerivation {
           cells
           ;
         inherit (finalAttrs) name;
+        layerMap = lefGdsMapFile;
       }
       // lib.optionalAttrs isHierarchical {
         inherit macroDerivations macroStreamouts;

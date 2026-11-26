@@ -81,6 +81,9 @@ my-verify = pkgs.asix.mkVerify {
 # publishes a precheck program, fab-precheck-tool. That node runs the program of the fab and takes
 # about 58 minutes. Pass fabPrecheckTool = false to leave it out. fab-precheck needs fabSlot, and
 # dieWidthUm and dieHeightUm must match the slot or be left out.
+# A block fab (fabBlock) gets block rules in fab-precheck: top cell name, block size, boundary shape,
+# template pins, power pins and forbidden layers. fab-precheck-tool does not support a block fab
+# yet, so set fabPrecheckTool = false. A fab that excludes density skips density-klayout.
 # A PDK that lists power pad cells also gets pad-power-link. Each power pad needs its own metal link
 # to the core ring of its net, read from the powered netlist. A path through the pad rails does not count.
 ```
