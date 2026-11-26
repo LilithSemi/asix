@@ -89,6 +89,7 @@
           signoff-wafer-space-pad-link-negatives = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix {
             padLinkNegatives = true;
           };
+          tt-block = pkgs.callPackage ./nix/tests/tt-block.nix { };
           signoff-wafer-space-fab-negatives = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix {
             fabNegatives = true;
           };

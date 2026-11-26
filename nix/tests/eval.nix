@@ -43,6 +43,16 @@ let
     pdk = sky130-pdk;
   };
   skyNoFabCtl = builtins.tryEval (asix.mkTapeout skyNoFab).drvPath;
+  tt = asix.fabs.tiny-tapeout.gf180mcuD;
+  ttArgs = {
+    ip = emptyDirectory;
+    pdk = gf180mcu-pdk;
+    fab = tt;
+    fabBlock = "1x1";
+    topCell = "tt_um_eval";
+  };
+  ttTapeout = asix.mkTapeout ttArgs;
+  accepted = args: (builtins.tryEval (asix.mkTapeout args).drvPath).success;
   slotWithoutFab =
     builtins.tryEval
       (asix.mkTapeout {
@@ -544,4 +554,75 @@ assert lib.assertMsg (
   }).nodes
     ? "fab-precheck"
 ) "fab LVS rule wrong";
+assert lib.assertMsg (
+  let
+    pnr = builtins.unsafeDiscardStringContext ttTapeout.topPnr.buildPhase;
+    build = builtins.unsafeDiscardStringContext ttTapeout.buildPhase;
+    big = asix.mkTapeout (ttArgs // { fabBlock = "4x8"; });
+  in
+  lib.hasInfix ''DIE_AREA="0 0 346.640000 160.720000"'' pnr
+  && lib.hasInfix (builtins.unsafeDiscardStringContext ''export DEF_TEMPLATE="${tt.blocks."1x1".def}"'') pnr
+  && lib.hasInfix "=== Block boundary ===" build
+  && lib.hasInfix "block_boundary.py" build
+  && !(lib.hasInfix "=== Stamp" build)
+  && !(lib.hasInfix "=== Seal ring ===" build)
+  && !(lib.hasInfix "=== Fab finalize ===" build)
+  && !(lib.hasInfix "=== Fill ===" build)
+  && lib.hasInfix ''DIE_AREA="0 0 1440.320000 1560.160000"'' (
+    builtins.unsafeDiscardStringContext big.topPnr.buildPhase
+  )
+  && ttTapeout.effectiveDieWidthUm == 346.64
+  && !(lib.hasInfix "DEF_TEMPLATE" (builtins.unsafeDiscardStringContext t.topPnr.buildPhase))
+  && lib.hasInfix "=== Stamp" (builtins.unsafeDiscardStringContext t.buildPhase)
+) "block fab tapeout wrong";
+assert lib.assertMsg (accepted ttArgs) "block fab tapeout was rejected";
+assert lib.assertMsg (
+  !accepted {
+    ip = emptyDirectory;
+    pdk = gf180mcu-pdk;
+    inherit fab;
+    fabBlock = "1x1";
+  }
+) "fabBlock with a die fab was accepted";
+assert lib.assertMsg (
+  !accepted {
+    ip = emptyDirectory;
+    pdk = gf180mcu-pdk;
+    fabBlock = "1x1";
+  }
+) "fabBlock without fab was accepted";
+assert lib.assertMsg (
+  !accepted (ttArgs // { fabSlot = "1x1"; })
+) "fabSlot with a block fab was accepted";
+assert lib.assertMsg (
+  !accepted (builtins.removeAttrs ttArgs [ "fabBlock" ])
+) "block fab without fabBlock was accepted";
+assert lib.assertMsg (!accepted (ttArgs // { fabBlock = "9x9"; })) "unknown block was accepted";
+assert lib.assertMsg (
+  !accepted (ttArgs // { topCell = "my_top"; })
+) "top cell name outside topCellPattern was accepted";
+assert lib.assertMsg (
+  !accepted (ttArgs // { dieWidthUm = 400; })
+) "dieWidthUm that differs from the block was accepted";
+assert lib.assertMsg (
+  !accepted (ttArgs // { coreMarginUm = 26; })
+) "coreMarginUm with a block fab was accepted";
+assert lib.assertMsg (
+  !accepted (ttArgs // { fab = removeAttrs tt [ "topCellPattern" ]; })
+) "block fab without topCellPattern was accepted";
+assert lib.assertMsg (
+  let
+    micro = (asix.mkTapeout (ttArgs // { fabBlock = "micro"; })).blockRules;
+    one = ttTapeout.blockRules;
+  in
+  micro.powerPins.layer == "Metal3"
+  && one.powerPins.layer == "Metal4"
+  && one.powerPins.power == "VPWR"
+  && one.powerPins.ground == "VGND"
+  && micro.forbiddenLayers != one.forbiddenLayers
+  && lib.hasInfix ''export POWER_PIN_LAYER="Metal3"'' (
+    builtins.unsafeDiscardStringContext
+      (asix.mkTapeout (ttArgs // { fabBlock = "micro"; })).topPnr.buildPhase
+  )
+) "micro block rules wrong";
 runCommand "asix-eval-tests" { } "touch $out"

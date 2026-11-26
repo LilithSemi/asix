@@ -10,6 +10,7 @@
 #     topCell = "MySoC";
 #     pdk = gf180mcu-pdk;
 #     fab = asix.fabs.wafer-space.gf180mcuD;   # optional, adds seal ring and ID cell
+#     fabBlock = "1x1";           # block fab only, instead of fabSlot
 #     sealRing = true;            # PDK seal ring when the fab draws none, false turns it off
 #     clockPort = "clk";          # top level clock port for the generated SDC
 #     coreMarginUm = 26;          # die edge to PnR die, at least the PDK ring margin
@@ -22,6 +23,12 @@
 # It is smaller than the die by 2 x margin (52 um for gf180mcu), and all PnR
 # coordinates move by the margin. The ring needs dieWidthUm and dieHeightUm
 # (or a fabSlot). Without them, set sealRing = false.
+#
+# A fab of kind block owns the chip. The design is one block of the fab, picked with fabBlock.
+# The PnR die is the full block with its origin at 0 0, and the flow adds no seal ring, ID cells,
+# stamp or fill. The flow draws the boundary layer over the block and exports the DEF template
+# of the block as DEF_TEMPLATE for the pnr.tcl. POWER_NET, GROUND_NET and POWER_PIN_LAYER give
+# the names and the layer of the power pins.
 #
 # Outputs:
 #   $out/<top>_final.def: Routed layout (DEF)
@@ -58,6 +65,7 @@ lib.extendMkDerivation {
     "macroHaloUm"
     "fab"
     "fabSlot"
+    "fabBlock"
     "fill"
     "sealRing"
     "coreMarginUm"
@@ -87,6 +95,7 @@ lib.extendMkDerivation {
       macroHaloUm ? 10,
       fab ? null,
       fabSlot ? null,
+      fabBlock ? null,
       fill ? true,
       sealRing ? true,
       coreMarginUm ? null,
@@ -105,6 +114,33 @@ lib.extendMkDerivation {
     ) "mkTapeout: coreUtilization must be in (0, 1]";
     assert lib.assertMsg (fabSlot == null || fab != null) "mkTapeout: fabSlot needs fab";
     assert lib.assertMsg (
+      fabSlot == null || (fab.kind or "die") == "die"
+    ) "mkTapeout: fabSlot needs a fab of kind die";
+    assert lib.assertMsg (
+      fabBlock == null || (fab != null && (fab.kind or "die") == "block")
+    ) "mkTapeout: fabBlock needs a fab of kind block";
+    assert lib.assertMsg (
+      fab == null || (fab.kind or "die") != "block" || fabBlock != null
+    ) "mkTapeout: fab ${fab.name} is a block fab and needs fabBlock";
+    assert lib.assertMsg (
+      fabBlock == null || fab.blocks ? ${fabBlock}
+    ) "mkTapeout: fab ${fab.name} has no block ${toString fabBlock}";
+    assert lib.assertMsg (
+      fabBlock == null || fab ? topCellPattern
+    ) "mkTapeout: block fab ${fab.name} has no topCellPattern";
+    assert lib.assertMsg (
+      fabBlock == null || coreMarginUm == null
+    ) "mkTapeout: coreMarginUm has no effect for a block fab, the PnR die is the full block";
+    assert lib.assertMsg (
+      fabBlock == null
+      || (
+        if lib.hasSuffix "*" fab.topCellPattern then
+          lib.hasPrefix (lib.removeSuffix "*" fab.topCellPattern) topCell
+        else
+          topCell == fab.topCellPattern
+      )
+    ) "mkTapeout: topCell ${topCell} does not match ${fab.topCellPattern} of fab ${fab.name}";
+    assert lib.assertMsg (
       fab == null || fab.pdkVariant == pdk.variant
     ) "mkTapeout: fab ${fab.name} needs PDK ${fab.pdkVariant}, not ${pdk.variant}";
     assert lib.assertMsg (
@@ -118,6 +154,14 @@ lib.extendMkDerivation {
           && (dieHeightUm == null || dieHeightUm == fab.slots.${fabSlot}.h)
       )
       "mkTapeout: dieWidthUm and dieHeightUm must match slot ${toString fabSlot} of fab ${fab.name}, or be left out";
+    assert lib.assertMsg
+      (
+        fabBlock == null
+        ||
+          (dieWidthUm == null || dieWidthUm == fab.blocks.${fabBlock}.w)
+          && (dieHeightUm == null || dieHeightUm == fab.blocks.${fabBlock}.h)
+      )
+      "mkTapeout: dieWidthUm and dieHeightUm must match block ${toString fabBlock} of fab ${fab.name}, or be left out";
 
     let
       isHierarchical = macros != [ ];
@@ -148,7 +192,22 @@ lib.extendMkDerivation {
 
       # Resolve die dimensions from fab slot or explicit values
       fabRules = if fab == null then { } else fab;
-      slotDims = if fabSlot != null then fab.slots.${fabSlot} else null;
+      isBlock = fabBlock != null;
+      blockRules =
+        if isBlock then
+          {
+            powerPins = fab.blocks.${fabBlock}.powerPins or fab.powerPins;
+            forbiddenLayers = fab.blocks.${fabBlock}.forbiddenLayers or fab.forbiddenLayers;
+          }
+        else
+          null;
+      slotDims =
+        if fabSlot != null then
+          fab.slots.${fabSlot}
+        else if isBlock then
+          fab.blocks.${fabBlock}
+        else
+          null;
       sealRingWidth = fabRules.sealRing.width or 0;
       effectiveDieWidthUm =
         if dieWidthUm != null then
@@ -186,7 +245,7 @@ lib.extendMkDerivation {
       # The PDK seal ring goes in unless the fab draws its own. The design area then
       # starts designMarginUm inside the die, so the ring and its spacing rules stay clear.
       sealCfg = pdk.tech.klayoutSealRing or null;
-      doSealRing = sealRing && sealCfg != null && !(fabRules ? sealRing);
+      doSealRing = sealRing && sealCfg != null && !(fabRules ? sealRing) && !isBlock;
       sealMarginUm = pdk.sealRingMarginUm or 0;
       designMarginUm =
         if !doSealRing then
@@ -197,7 +256,7 @@ lib.extendMkDerivation {
           coreMarginUm;
 
       fillScript = pdk.tech.klayoutFiller or null;
-      doFill = fill && fillScript != null;
+      doFill = fill && fillScript != null && !isBlock;
       # The fill script tests a flag with "if $Name", so any string counts as true. A false option stays out.
       fillOptions = lib.concatStringsSep " " (
         lib.mapAttrsToList (k: v: "-rd ${k}=${if v == true then "true" else toString v}") (
@@ -356,6 +415,12 @@ lib.extendMkDerivation {
               toString (userWidthUm - designMarginUm)
             } ${toString (userHeightUm - designMarginUm)}"
           ''}
+          ${lib.optionalString isBlock ''
+            export DEF_TEMPLATE="${fab.blocks.${fabBlock}.def}"
+            export POWER_NET="${blockRules.powerPins.power}"
+            export GROUND_NET="${blockRules.powerPins.ground}"
+            export POWER_PIN_LAYER="${blockRules.powerPins.layer}"
+          ''}
           ${lib.concatStringsSep "\n" (
             lib.mapAttrsToList (layer: adj: "export LAYER_ADJ_${layer}=\"${toString adj}\"") layerAdjustments
           )}
@@ -452,6 +517,7 @@ lib.extendMkDerivation {
       "macroHaloUm"
       "fab"
       "fabSlot"
+      "fabBlock"
       "fill"
       "sealRing"
       "coreMarginUm"
@@ -496,42 +562,60 @@ lib.extendMkDerivation {
             2>&1 | tee -a klayout.log
         ''}
 
-        echo "=== Stamp Nix store path ==="
-
-        GDS_FILE="${topCell}.gds" \
-        STAMP_TEXT="$out" \
-        TOP_CELL="${topCell}" \
-        LAYER="${toString (pdk.commentLayer.layer or 236)}" \
-        DATATYPE="${toString (pdk.commentLayer.datatype or 0)}" \
-        X_OFFSET="${toString ((if doSealRing then sealMarginUm else 0) + 50)}" \
-        Y_OFFSET="${toString ((if doSealRing then sealMarginUm else 0) + 50)}" \
-        QT_QPA_PLATFORM=offscreen \
-        klayout -b -r ${./scripts/stamp_text.py} \
-          2>&1 | tee -a klayout.log
-
-        ${lib.optionalString (fab != null && effectiveDieWidthUm != null && effectiveDieHeightUm != null) ''
-          echo "=== Fab finalize ==="
+        ${lib.optionalString (!isBlock) ''
+          echo "=== Stamp Nix store path ==="
 
           GDS_FILE="${topCell}.gds" \
+          STAMP_TEXT="$out" \
           TOP_CELL="${topCell}" \
-          DIE_W_UM="${toString effectiveDieWidthUm}" \
-          DIE_H_UM="${toString effectiveDieHeightUm}" \
-          ${lib.optionalString (fabRules ? sealRing) ''SEAL_LAYER="${toString fabRules.sealRing.layer}"''} \
-          ${
-            lib.optionalString (fabRules ? sealRing) ''SEAL_DATATYPE="${toString fabRules.sealRing.datatype}"''
-          } \
-          ${
-            lib.optionalString (fabRules ? sealRing) ''SEAL_WIDTH_UM="${toString fabRules.sealRing.width}"''
-          } \
-          ${
-            lib.optionalString (
-              fabRules ? idCells
-            ) "ID_CELLS=${lib.escapeShellArg (builtins.toJSON fabRules.idCells)}"
-          } \
+          LAYER="${toString (pdk.commentLayer.layer or 236)}" \
+          DATATYPE="${toString (pdk.commentLayer.datatype or 0)}" \
+          X_OFFSET="${toString ((if doSealRing then sealMarginUm else 0) + 50)}" \
+          Y_OFFSET="${toString ((if doSealRing then sealMarginUm else 0) + 50)}" \
           QT_QPA_PLATFORM=offscreen \
-          klayout -b -r ${./scripts/fab_finalize.py} \
+          klayout -b -r ${./scripts/stamp_text.py} \
             2>&1 | tee -a klayout.log
         ''}
+
+        ${lib.optionalString isBlock ''
+          echo "=== Block boundary ==="
+          GDS_FILE="${topCell}.gds" \
+          TOP_CELL="${topCell}" \
+          BLOCK_W_UM="${toString effectiveDieWidthUm}" \
+          BLOCK_H_UM="${toString effectiveDieHeightUm}" \
+          LAYER="${toString fab.boundaryLayer.layer}" \
+          DATATYPE="${toString fab.boundaryLayer.datatype}" \
+          QT_QPA_PLATFORM=offscreen \
+          klayout -b -r ${./scripts/block_boundary.py} \
+            2>&1 | tee -a klayout.log
+        ''}
+
+        ${lib.optionalString
+          (!isBlock && fab != null && effectiveDieWidthUm != null && effectiveDieHeightUm != null)
+          ''
+            echo "=== Fab finalize ==="
+
+            GDS_FILE="${topCell}.gds" \
+            TOP_CELL="${topCell}" \
+            DIE_W_UM="${toString effectiveDieWidthUm}" \
+            DIE_H_UM="${toString effectiveDieHeightUm}" \
+            ${lib.optionalString (fabRules ? sealRing) ''SEAL_LAYER="${toString fabRules.sealRing.layer}"''} \
+            ${
+              lib.optionalString (fabRules ? sealRing) ''SEAL_DATATYPE="${toString fabRules.sealRing.datatype}"''
+            } \
+            ${
+              lib.optionalString (fabRules ? sealRing) ''SEAL_WIDTH_UM="${toString fabRules.sealRing.width}"''
+            } \
+            ${
+              lib.optionalString (
+                fabRules ? idCells
+              ) "ID_CELLS=${lib.escapeShellArg (builtins.toJSON fabRules.idCells)}"
+            } \
+            QT_QPA_PLATFORM=offscreen \
+            klayout -b -r ${./scripts/fab_finalize.py} \
+              2>&1 | tee -a klayout.log
+          ''
+        }
 
         ${lib.optionalString (analogGdsPaths != [ ]) ''
           echo "=== Merge analog GDS ==="
@@ -618,9 +702,11 @@ lib.extendMkDerivation {
           techLef
           fab
           fabSlot
+          fabBlock
           topCell
           analogGdsPaths
           doFill
+          blockRules
           effectiveDieWidthUm
           effectiveDieHeightUm
           rcTcl
