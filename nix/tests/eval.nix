@@ -647,24 +647,101 @@ assert lib.assertMsg (
 ) "block fab fab-precheck node wrong";
 assert lib.assertMsg (
   let
-    err = import ../signoff/fabPrecheckToolError.nix;
+    v = asix.mkVerify { tapeout = ttTapeout; };
+    node = v.nodes."fab-precheck-tool".buildPhase;
   in
-  lib.hasInfix "block fab kind" (err {
-    fabKind = "block";
-    fabPrecheckTool = true;
-  })
-  &&
-    err {
-      fabKind = "block";
-      fabPrecheckTool = false;
-    } == null
-  &&
-    err {
-      fabKind = "die";
-      fabPrecheckTool = true;
-    } == null
-) "fabPrecheckTool message for a block fab wrong";
+  (builtins.tryEval v.drvPath).success
+  && lib.elem "fab-precheck-tool" v.gating
+  && lib.hasInfix "precheck.py" node
+  && lib.hasInfix "--tech ${gf180mcu-pdk.variant}" node
+  && lib.hasInfix "tiles: 1x1" node
+  && lib.hasInfix (builtins.unsafeDiscardStringContext ttTapeout.topLef) node
+) "fab precheck program with a block fab wrong";
 assert lib.assertMsg (
-  !(builtins.tryEval (asix.mkVerify { tapeout = ttTapeout; }).drvPath).success
-) "fabPrecheckTool with a block fab was accepted";
+  let
+    guards = import ../signoff/toolGuards.nix;
+    dieFab = asix.fabs.wafer-space.gf180mcuD;
+    withRunner =
+      f: runner:
+      f
+      // {
+        precheck = f.precheck // {
+          inherit runner;
+        };
+      };
+    verifyOf = tapeout: args: builtins.tryEval (asix.mkVerify ({ inherit tapeout; } // args)).drvPath;
+    dieTapeout = asix.mkTapeout {
+      ip = emptyDirectory;
+      pdk = gf180mcu-pdk;
+      fab = withRunner dieFab "TT";
+      fabSlot = "0p5x0p5";
+    };
+    slotMsg = "mkVerify: the fab precheck program needs the slot. Set fabSlot on the tapeout, or fabPrecheckTool = false.";
+    noSlot = asix.mkTapeout (
+      {
+        ip = emptyDirectory;
+        pdk = gf180mcu-pdk;
+        fab = dieFab;
+      }
+      // die
+    );
+  in
+  guards {
+    fab = withRunner dieFab "TT";
+    isBlock = false;
+    hasTool = true;
+    fabSlot = "0p5x0p5";
+  } == [ "mkVerify: precheck.runner of the fab is \"TT\". It takes librelane or tt." ]
+  &&
+    guards {
+      fab = withRunner dieFab "tt";
+      isBlock = false;
+      hasTool = true;
+      fabSlot = "0p5x0p5";
+    } == [
+      "mkVerify: precheck.runner tt needs a block fab. Use a block fab, or set fabPrecheckTool = false."
+    ]
+  &&
+    guards {
+      fab = dieFab;
+      isBlock = false;
+      hasTool = true;
+      fabSlot = null;
+    } == [ slotMsg ]
+  &&
+    guards {
+      fab = dieFab;
+      isBlock = false;
+      hasTool = true;
+      fabSlot = "0p5x0p5";
+    } == [ ]
+  &&
+    guards {
+      fab = tt;
+      isBlock = true;
+      hasTool = true;
+      fabSlot = null;
+    } == [ ]
+  &&
+    guards {
+      fab = withRunner dieFab "TT";
+      isBlock = false;
+      hasTool = false;
+      fabSlot = null;
+    } == [ ]
+  && !(verifyOf dieTapeout { }).success
+  && !(verifyOf (asix.mkTapeout {
+    ip = emptyDirectory;
+    pdk = gf180mcu-pdk;
+    fab = withRunner dieFab "tt";
+    fabSlot = "0p5x0p5";
+  }) { }).success
+  && (verifyOf dieTapeout { fabPrecheckTool = false; }).success
+  && !(verifyOf noSlot { fabPrecheck = false; }).success
+  && (verifyOf noSlot {
+    fabPrecheck = false;
+    fabPrecheckTool = false;
+  }).success
+  && (verifyOf ttTapeout { fabPrecheck = false; }).success
+) "precheck program guards wrong";
 runCommand "asix-eval-tests" { } "touch $out"

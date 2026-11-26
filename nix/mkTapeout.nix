@@ -34,6 +34,7 @@
 #   $out/<top>_final.def: Routed layout (DEF)
 #   $out/<top>_final.v: Post-PnR netlist
 #   $out/<top>.gds: Final GDS
+#   $out/<top>.lef: Abstract LEF of the block (block fab only)
 #   $out/macros/: Per-macro artifacts (LEF, LIB, DEF, GDS)
 #   $out/timing.rpt: Timing report
 #   $out/area.rpt: Area report
@@ -445,6 +446,48 @@ lib.extendMkDerivation {
         '';
       };
 
+      # The abstract LEF of a block. The fab precheck reads its pins.
+      topLef = stdenv.mkDerivation {
+        name = "asix-top-lef-${topCell}";
+
+        dontUnpack = true;
+        dontConfigure = true;
+
+        nativeBuildInputs = [ openroad ];
+
+        buildPhase = ''
+          runHook preBuild
+          ${resolveTechLef}
+          TECH_LEF="$TECH_LEF" \
+          CELL_LEF_DIR="${libsRef}/lef" \
+          EXTRA_LEFS="${lib.concatMapStringsSep " " (mod: "${macroDerivations.${mod}}/${mod}.lef") macros}" \
+          DEF_FILE="${topPnr}/${topCell}_final.def" \
+          OUT_LEF="${topCell}.lef" \
+          openroad -exit ${./scripts/abstract_lef.tcl}
+          # The fab precheck reads RECT lines with one space after the keyword.
+          sed -i "s/^\( *\)RECT  */\1RECT /" "${topCell}.lef"
+          for pin in "${blockRules.powerPins.power} POWER" "${blockRules.powerPins.ground} GROUND"; do
+            set -- $pin
+            awk -v p="$1" -v u="$2" '
+              $1 == "PIN" && $2 == p { inpin = 1 }
+              inpin && $1 == "USE" && $2 == u { ok = 1 }
+              $1 == "END" && $2 == p { inpin = 0 }
+              END { exit !ok }' "${topCell}.lef" || {
+              echo "the LEF has no pin $1 with USE $2" >&2
+              exit 1
+            }
+          done
+          runHook postBuild
+        '';
+
+        installPhase = ''
+          runHook preInstall
+          mkdir -p $out
+          cp ${topCell}.lef $out/
+          runHook postInstall
+        '';
+      };
+
       macroStreamouts = lib.mapAttrs (
         mod: drv:
         streamoutKlayout {
@@ -687,6 +730,7 @@ lib.extendMkDerivation {
 
         # GDS + verification
         cp ${topCell}.gds $out/ 2>/dev/null || true
+        ${lib.optionalString isBlock "cp ${topLef}/${topCell}.lef $out/"}
         cp ${topCell}_drc.xml $out/ 2>/dev/null || true
         cp klayout.log $out/ 2>/dev/null || true
 
@@ -717,6 +761,7 @@ lib.extendMkDerivation {
           topStreamout
           cells
           ;
+        topLef = if isBlock then "${topLef}/${topCell}.lef" else null;
         inherit (finalAttrs) name;
         layerMap = lefGdsMapFile;
       }

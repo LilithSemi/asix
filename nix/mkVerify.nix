@@ -11,7 +11,7 @@
 #     density = true; # density-klayout when the PDK has deck tags
 #     xor = true;
 #     lvs = "netgen"; # or "klayout", or null
-#     fabPrecheck = true; # fab-precheck, and fab-precheck-tool when a die fab has a precheck program
+#     fabPrecheck = true; # fab-precheck, and fab-precheck-tool when the fab has a precheck program
 #     padPowerLink = true; # pad-power-link when the PDK lists power pad cells
 #   }
 #
@@ -88,7 +88,6 @@ let
   fab = tapeout.fab or null;
   fabKind = if fab == null then null else fab.kind or "die";
   isBlock = fabKind == "block";
-  fabToolError = import ./signoff/fabPrecheckToolError.nix { inherit fabKind fabPrecheckTool; };
   klayoutDrcExclude = fab.klayoutDrcExclude or [ ];
   fabNodes = lib.optionalAttrs (fabPrecheck && fab != null) {
     "fab-precheck" = callPackage ./signoff/fabPrecheck.nix { inherit mkCheck common; } (
@@ -116,13 +115,30 @@ let
     );
   };
 
-  fabToolNodes = lib.optionalAttrs (fabPrecheckTool && fab != null && !isBlock && fab ? precheck) {
-    "fab-precheck-tool" = callPackage ./signoff/fabPrecheckTool.nix { inherit mkCheck; } {
-      name = "${name}-fab-precheck-tool";
-      inherit pdk gds topCell;
-      inherit (fab) precheck;
-      slot = tapeout.fabSlot;
-    };
+  hasTool = fabPrecheckTool && fab != null && fab ? precheck;
+  ttRunner = hasTool && (fab.precheck.runner or "librelane") == "tt";
+  toolErrors = import ./signoff/toolGuards.nix {
+    inherit fab isBlock hasTool;
+    fabSlot = tapeout.fabSlot or null;
+  };
+  fabToolNodes = lib.optionalAttrs hasTool {
+    "fab-precheck-tool" =
+      if ttRunner then
+        callPackage ./signoff/fabPrecheckTt.nix { inherit mkCheck; } {
+          name = "${name}-fab-precheck-tool";
+          inherit pdk gds topCell;
+          inherit (fab) precheck;
+          lef = tapeout.topLef;
+          netlist = tapeout.cells.top.netlist;
+          tiles = tapeout.fabBlock;
+        }
+      else
+        callPackage ./signoff/fabPrecheckTool.nix { inherit mkCheck; } {
+          name = "${name}-fab-precheck-tool";
+          inherit pdk gds topCell;
+          inherit (fab) precheck;
+          slot = tapeout.fabSlot;
+        };
   };
 
   padLinkNodes = lib.optionalAttrs (padPowerLink && (pdk.ioPowerCells or null) != null) {
@@ -203,15 +219,12 @@ let
     ++ lib.attrNames lvsNodes
     ++ lib.attrNames klayoutLvsNodes;
 in
-assert lib.assertMsg (fabToolError == null) fabToolError;
 assert lib.assertMsg
   (!(fabPrecheck && fab != null && !isBlock) || (tapeout.fabSlot or null) != null)
   "mkVerify: fab-precheck needs the die size of the fab slot. Set fabSlot on the tapeout, or fabPrecheck = false.";
 assert lib.assertMsg (!(fabPrecheck && isBlock) || (tapeout.fabBlock or null) != null)
   "mkVerify: fab-precheck needs the block size. Set fabBlock on the tapeout, or fabPrecheck = false.";
-assert lib.assertMsg
-  (!(fabPrecheckTool && fab != null && fab ? precheck) || (tapeout.fabSlot or null) != null)
-  "mkVerify: the fab precheck program needs the slot. Set fabSlot on the tapeout, or fabPrecheckTool = false.";
+assert lib.assertMsg (toolErrors == [ ]) (lib.head toolErrors);
 assert lib.assertMsg
   (lib.all (
     t:

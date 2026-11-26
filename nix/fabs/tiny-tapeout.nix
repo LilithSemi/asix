@@ -94,8 +94,10 @@ in
       required = true;
       tools = [ "netgen" ];
     };
+    # The runner "tt" is the precheck of Tiny Tapeout. A precheck without runner is the LibreLane based one.
     precheck = {
       inherit src;
+      runner = "tt";
     };
     dbu = 0.001;
   };

@@ -4,6 +4,7 @@
 # a shape on a forbidden layer, no boundary shape, a top cell name that does not match the fab pattern
 # and a die grown by 10 um must each fail fab-precheck with the matching rule. A copy without pin
 # shapes must still pass the template pin rule through the labels.
+# The precheck program of the fab must fail on the Pin check for the copy with the moved pin.
 {
   lib,
   runCommand,
@@ -26,7 +27,6 @@ let
   };
   verify = asix.mkVerify {
     inherit tapeout;
-    fabPrecheckTool = false;
     drc = [
       "klayout"
       "magic"
@@ -64,6 +64,18 @@ let
         block = fab.blocks.${block} // tapeout.blockRules;
         layerMap = tapeout.layerMap;
       };
+  toolOf =
+    name: gds:
+    callPackage ../signoff/fabPrecheckTt.nix { inherit (asix) mkCheck; } {
+      name = "tt-block-fab-precheck-tool-${name}";
+      pdk = gf180mcu-pdk;
+      inherit (fab) precheck;
+      inherit gds;
+      lef = tapeout.topLef;
+      netlist = tapeout.cells.top.netlist;
+      topCell = "tt_um_asix_counter";
+      tiles = block;
+    };
   # The pin purpose of Metal4 is 46/10. The pin box and its label move 5 um.
   movedPinGds = editedGds "movedpin" ''
     li = layout.layer(46, 10)
@@ -118,6 +130,15 @@ if negatives then
           ;;
       esac
     }
+    expect_log() {
+      if grep -qF "$1" $2/report/precheck.log; then
+        grep -F "$1" $2/report/precheck.log
+      else
+        echo "expected log line '$1' from the precheck program:" >&2
+        cat $2/report/precheck.log >&2
+        exit 1
+      fi
+    }
     expect_report() {
       if grep -qxF "$1" $2/report/fab-precheck.txt; then
         grep -xF "$1" $2/report/fab-precheck.txt
@@ -129,6 +150,10 @@ if negatives then
     }
     {
       expect "template pin clk has no pin shape at" ${precheckOf "movedpin" movedPinGds}
+      expect "Pin check" ${toolOf "movedpin" movedPinGds}
+      expect_log "Port clk missing from layer Metal4_label" ${toolOf "movedpin" movedPinGds}
+      expect "1 KLayout Checks" ${toolOf "forbidden" forbiddenGds}
+      expect_log "Forbidden layer Metal5 found in" ${toolOf "forbidden" forbiddenGds}
       expect "no boundary shape on ${toString fab.boundaryLayer.layer}/${toString fab.boundaryLayer.datatype} covers the block" ${precheckOf "noboundary" noBoundaryGds}
       expect "expected one matching ${fab.topCellPattern}" ${precheckOf "renamed" renamedGds}
       expect "top cell box is (0,0;356.64,160.72), expected the block 346.64 x 160.72 um at 0,0" ${precheckOf "grown" grownGds}

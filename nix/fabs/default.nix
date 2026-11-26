@@ -6,6 +6,8 @@
 # is one block from the blocks field, as { w; h; def; }. w and h are in um and def is the DEF
 # template with the die area and the pin positions. A block fab also sets boundaryLayer,
 # powerPins = { layer; minWidthUm; power; ground; }, forbiddenLayers, topCellPattern and precheck.
+# precheck = { src; runner; } names the precheck program of the fab. The runner "tt" runs the
+# Tiny Tapeout precheck. Without a runner, the program is the LibreLane based precheck.
 # A block entry can set its own powerPins and forbiddenLayers.
 { callPackage }:
 {
