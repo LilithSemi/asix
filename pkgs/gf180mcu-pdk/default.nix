@@ -118,6 +118,49 @@ stdenvNoCC.mkDerivation {
         "Metal4"
       ];
     };
+    # Cells and values for the PnR scripts, from libs.tech/librelane/config.tcl and the config.tcl of the cell library.
+    # A pin list holds the cell pins that join the net of the same kind.
+    stdCells = {
+      tieHi = {
+        cell = "${cellLib}__tieh";
+        pin = "Z";
+      };
+      tieLo = {
+        cell = "${cellLib}__tiel";
+        pin = "ZN";
+      };
+      buffer = {
+        cell = "${cellLib}__buf_1";
+        input = "I";
+        output = "Z";
+      };
+      tap = "${cellLib}__filltie";
+      tapDistanceUm = 20;
+      endcap = "${cellLib}__endcap";
+      clockRoot = "${cellLib}__clkbuf_16";
+      clockBuffers = [
+        "${cellLib}__clkbuf_2"
+        "${cellLib}__clkbuf_4"
+        "${cellLib}__clkbuf_8"
+      ];
+      diode = "${cellLib}__antenna";
+      fill = [
+        "${cellLib}__fillcap_*"
+        "${cellLib}__fill_*"
+      ];
+      dontUse = [ ];
+      powerPins = [
+        "VDD"
+        "VNW"
+      ];
+      groundPins = [
+        "VSS"
+        "VPW"
+      ];
+      railLayer = "Metal1";
+      railWidthUm = 0.6;
+      routeMinLayer = "Metal2";
+    };
     # Options for the gf180mcu.drc deck. gf180mcuD has 5 metal layers and an 11K top metal option.
     # drcKlayout.nix adds decks=<tag> for each drcTables entry.
     klayoutDrcOptions = {

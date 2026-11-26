@@ -63,6 +63,50 @@ stdenvNoCC.mkDerivation {
       signal = [ "met2" ];
       clock = [ "met5" ];
     };
+    # Cells and values for the PnR scripts, from libs.tech/librelane/config.tcl, the config.tcl of the cell
+    # library and its pnr_excluded.cells for dontUse.
+    # A pin list holds the cell pins that join the net of the same kind.
+    stdCells = {
+      tieHi = {
+        cell = "${cellLib}__conb_1";
+        pin = "HI";
+      };
+      tieLo = {
+        cell = "${cellLib}__conb_1";
+        pin = "LO";
+      };
+      buffer = {
+        cell = "${cellLib}__buf_2";
+        input = "A";
+        output = "X";
+      };
+      tap = "${cellLib}__tapvpwrvgnd_1";
+      tapDistanceUm = 13;
+      endcap = "${cellLib}__decap_3";
+      clockRoot = "${cellLib}__clkbuf_16";
+      clockBuffers = [
+        "${cellLib}__clkbuf_2"
+        "${cellLib}__clkbuf_4"
+        "${cellLib}__clkbuf_8"
+      ];
+      diode = "${cellLib}__diode_2";
+      fill = [ "${cellLib}__fill_*" ];
+      dontUse = [
+        "${cellLib}__lpflow_*"
+        "${cellLib}__probe*"
+      ];
+      powerPins = [
+        "VPWR"
+        "VPB"
+      ];
+      groundPins = [
+        "VGND"
+        "VNB"
+      ];
+      railLayer = "met1";
+      railWidthUm = 0.48;
+      routeMinLayer = "met1";
+    };
     klayoutDrcOptions = {
       feol = "true";
       beol = "true";
@@ -73,7 +117,7 @@ stdenvNoCC.mkDerivation {
       netgenSetup = "libs.tech/netgen/${variant}_setup.tcl";
       klayoutDrcDeck = "libs.tech/klayout/drc/${variant}_mr.drc";
       klayoutLvs = "libs.tech/klayout/lvs/run_lvs.py";
-      klayoutDefMap = null;
+      klayoutDefMap = "libs.tech/klayout/tech/${variant}.map";
       klayoutFiller = null;
       klayoutSealRing = null;
     };

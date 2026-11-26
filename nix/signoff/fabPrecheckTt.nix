@@ -5,6 +5,7 @@
   lib,
   mkCheck,
   klayout,
+  magic-vlsi,
   yosys,
   python3,
 }:
@@ -30,6 +31,7 @@ mkCheck {
   inherit name;
   nativeBuildInputs = [
     klayout
+    magic-vlsi
     yosys
   ];
   script = ''

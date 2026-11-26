@@ -89,9 +89,22 @@
           signoff-wafer-space-pad-link-negatives = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix {
             padLinkNegatives = true;
           };
-          tt-block = pkgs.callPackage ./nix/tests/tt-block.nix { };
-          signoff-tt = pkgs.callPackage ./nix/tests/signoff-tt.nix { };
-          signoff-tt-negatives = pkgs.callPackage ./nix/tests/signoff-tt.nix { negatives = true; };
+          tt-block = pkgs.callPackage ./nix/tests/tt-block.nix { pdk = pkgs.gf180mcu-pdk; };
+          signoff-tt = pkgs.callPackage ./nix/tests/signoff-tt.nix { pdk = pkgs.gf180mcu-pdk; };
+          signoff-tt-negatives = pkgs.callPackage ./nix/tests/signoff-tt.nix {
+            pdk = pkgs.gf180mcu-pdk;
+            negatives = true;
+          };
+          tt-block-sky130 = pkgs.callPackage ./nix/tests/tt-block.nix { pdk = pkgs.sky130-pdk; };
+          signoff-tt-sky130 = pkgs.callPackage ./nix/tests/signoff-tt.nix { pdk = pkgs.sky130-pdk; };
+          signoff-tt-sky130-negatives = pkgs.callPackage ./nix/tests/signoff-tt.nix {
+            pdk = pkgs.sky130-pdk;
+            negatives = true;
+            toolLog = {
+              pinLayer = "met4.pin";
+              forbidden = "met5.drawing";
+            };
+          };
           signoff-wafer-space-fab-negatives = pkgs.callPackage ./nix/tests/signoff-wafer-space.nix {
             fabNegatives = true;
           };

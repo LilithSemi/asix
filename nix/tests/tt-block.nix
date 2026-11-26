@@ -4,21 +4,20 @@
   klayout,
   callPackage,
   asix,
-  gf180mcu-pdk,
+  pdk,
 }:
 let
-  fab = asix.fabs.tiny-tapeout.gf180mcuD;
+  fab = asix.fabs.tiny-tapeout.${pdk.variant};
   block = "1x1";
   tapeout = asix.mkTapeout {
     name = "tt-block";
-    ip = callPackage ./ip-tt { };
+    ip = callPackage ./ip-tt { inherit pdk; };
     topCell = "tt_um_asix_counter";
-    pdk = gf180mcu-pdk;
-    inherit fab;
+    inherit pdk fab;
     fabBlock = block;
   };
 in
-runCommand "asix-tt-block" { nativeBuildInputs = [ klayout ]; } ''
+runCommand "asix-tt-block-${pdk.variant}" { nativeBuildInputs = [ klayout ]; } ''
   TEMPLATE_DEF=${fab.blocks.${block}.def} \
   FINAL_DEF=${tapeout}/tt_um_asix_counter_final.def \
   GDS_FILE=${tapeout}/tt_um_asix_counter.gds \

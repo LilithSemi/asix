@@ -647,6 +647,31 @@ assert lib.assertMsg (
 ) "block fab fab-precheck node wrong";
 assert lib.assertMsg (
   let
+    sky = asix.fabs.tiny-tapeout.sky130A;
+    skyArgs = {
+      ip = emptyDirectory;
+      pdk = sky130-pdk;
+      fab = sky;
+      fabBlock = "1x1";
+      topCell = "tt_um_eval";
+    };
+    skyTapeout = asix.mkTapeout skyArgs;
+    skyMicro = asix.mkTapeout (skyArgs // { fabBlock = "micro"; });
+    skyVerify = asix.mkVerify { tapeout = skyTapeout; };
+    pnr = builtins.unsafeDiscardStringContext skyTapeout.topPnr.buildPhase;
+  in
+  lib.hasInfix ''DIE_AREA="0 0 161.000000 111.520000"'' pnr
+  && lib.hasInfix ''export POWER_PIN_LAYER="met4"'' pnr
+  && skyTapeout.blockRules.powerPins.minWidthUm == 1.2
+  && skyMicro.blockRules.powerPins.layer == "met3"
+  && skyTapeout.layerMap == "${sky130-pdk}/${sky130-pdk.pdkPath}/${sky130-pdk.tech.klayoutDefMap}"
+  && skyVerify.nodes ? "fab-precheck-tool"
+  && skyVerify.nodes ? "drc-klayout-deck"
+  && !accepted (skyArgs // { pdk = gf180mcu-pdk; })
+  && !accepted (ttArgs // { fab = sky; })
+) "sky130A block fab tapeout wrong";
+assert lib.assertMsg (
+  let
     v = asix.mkVerify { tapeout = ttTapeout; };
     node = v.nodes."fab-precheck-tool".buildPhase;
   in
