@@ -103,7 +103,7 @@ lib.extendMkDerivation {
       dieWidthUm ? null,
       dieHeightUm ? null,
       placementDensity ? 0.5,
-      detailedRouteIter ? 8,
+      detailedRouteIter ? 64,
       layerAdjustments ? pdk.tileLayerAdjustments or { },
       analogGdsPaths ? [ ],
       ...
