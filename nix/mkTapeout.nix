@@ -322,6 +322,8 @@ lib.extendMkDerivation {
             cp ${macroModule}_area.rpt $out/ 2>/dev/null || true
             cp yosys.log $out/ 2>/dev/null || true
             cp openroad.log $out/ 2>/dev/null || true
+            cp *.report_failed $out/ 2>/dev/null || true
+            cp *.drc.rpt $out/ 2>/dev/null || true
             runHook postInstall
           '';
         };
@@ -449,6 +451,8 @@ lib.extendMkDerivation {
           cp area.rpt $out/ 2>/dev/null || true
           cp power.rpt $out/ 2>/dev/null || true
           cp openroad.log $out/ 2>/dev/null || true
+          cp *.report_failed $out/ 2>/dev/null || true
+          cp *.drc.rpt $out/ 2>/dev/null || true
           runHook postInstall
         '';
       };

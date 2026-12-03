@@ -59,6 +59,11 @@ let
       inherit mkCheck common gds;
       name = "${name}-gds-check";
     };
+    "pnr-reports" = callPackage ./signoff/pnrReports.nix { inherit mkCheck; } {
+      name = "${name}-pnr-reports";
+      pnrDirs =
+        lib.optional (tapeout ? topPnr) tapeout.topPnr ++ lib.attrValues (tapeout.macroDerivations or { });
+    };
   };
   drcNodes =
     lib.optionalAttrs (lib.elem "klayout" drc) (

@@ -61,6 +61,7 @@
           pdk-sky130 = pkgs.asix.checkPdk pkgs.sky130-pdk;
           eval-tapeout = pkgs.callPackage ./nix/tests/eval.nix { };
           drc-detects = pkgs.callPackage ./nix/tests/drc-detects.nix { };
+          pnr-reports = pkgs.callPackage ./nix/tests/pnr-reports.nix { };
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           signoff-demo = pkgs.callPackage ./nix/tests/signoff-demo.nix { };
