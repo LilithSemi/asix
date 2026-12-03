@@ -12,7 +12,7 @@
 #     fab = asix.fabs.wafer-space.gf180mcuD;   # optional, adds seal ring and ID cell
 #     fabBlock = "1x1";           # block fab only, instead of fabSlot
 #     sealRing = true;            # PDK seal ring when the fab draws none, false turns it off
-#     clockPort = "clk";          # top level clock port for the generated SDC
+#     clockPort = "clk";          # clock port for the generated SDC, used when the IP has no <topCell>.sdc
 #     coreMarginUm = 26;          # die edge to PnR die, at least the PDK ring margin
 #     clockPeriodNs = 20;
 #     # Optional hierarchical hardening
@@ -394,11 +394,18 @@ lib.extendMkDerivation {
             '') macros
           )}
 
-          cat > constraints.sdc << EOF
+          # The SDC of the IP has all its clocks. Without one, a single clock SDC is written.
+          if [ -f "${ip}/${topCell}.sdc" ]; then
+            echo "Using the SDC of the IP: ${topCell}.sdc"
+            cp "${ip}/${topCell}.sdc" constraints.sdc
+          else
+            echo "Using a single clock SDC on port ${clockPort}"
+            cat > constraints.sdc << EOF
           create_clock [get_ports ${clockPort}] -name clk -period ${toString clockPeriodNs}
           set_input_delay 0 -clock clk [all_inputs]
           set_output_delay 0 -clock clk [all_outputs]
           EOF
+          fi
 
           echo "=== Top-level PnR ==="
           export LIB_FILE TECH_LEF
