@@ -1,6 +1,7 @@
 # The precheck program of the fab, run on the final GDS. The program is the fab's own LibreLane
 # based flow: it checks the die, fills the ID cells, and runs the density, antenna, Magic and KLayout
-# checks. nixpkgs pins click below the version that its own librelane needs, so the pin is relaxed.
+# checks. nixpkgs pins click below the version that its own librelane needs, and newer nixpkgs ships
+# deprecated 3, above the librelane pin. Both pins are relaxed.
 {
   lib,
   mkCheck,
@@ -19,11 +20,15 @@
   slot,
 }:
 let
-  ll = librelane.override {
-    pdk-ciel = pdk-ciel.overridePythonAttrs (_: {
-      pythonRelaxDeps = [ "click" ];
-    });
-  };
+  ll =
+    (librelane.override {
+      pdk-ciel = pdk-ciel.overridePythonAttrs (_: {
+        pythonRelaxDeps = [ "click" ];
+      });
+    }).overridePythonAttrs
+      (old: {
+        pythonRelaxDeps = (old.pythonRelaxDeps or [ ]) ++ [ "deprecated" ];
+      });
   py = python3.withPackages (
     ps:
     ll.propagatedBuildInputs
