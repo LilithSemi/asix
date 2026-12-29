@@ -41,6 +41,11 @@ if { [info exists ::env(MAGIC_DRC_MAGLEFS)] } {
 gds noduplicates true
 # Read-only mode avoids the Magic error for the comment layer of the stamp, which has no input style.
 gds readonly true
+if { [info exists ::env(MAGIC_GDS_FLATGLOB)] } {
+    foreach {gds_flatglob} $::env(MAGIC_GDS_FLATGLOB) {
+        gds flatglob $gds_flatglob
+    }
+}
 
 gds read $::env(CURRENT_GDS)
 

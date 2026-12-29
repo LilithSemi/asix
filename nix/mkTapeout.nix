@@ -261,7 +261,9 @@ lib.extendMkDerivation {
       # The fill script tests a flag with "if $Name", so any string counts as true. A false option stays out.
       fillOptions = lib.concatStringsSep " " (
         lib.mapAttrsToList (k: v: "-rd ${k}=${if v == true then "true" else toString v}") (
-          lib.filterAttrs (_: v: v != false && v != "false") (pdk.klayoutFillerOptions or { })
+          lib.filterAttrs (_: v: v != false && v != "false") (
+            (pdk.klayoutFillerOptions or { }) // (fabRules.klayoutFillerOptions or { })
+          )
         )
       );
 

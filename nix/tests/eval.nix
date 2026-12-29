@@ -359,6 +359,15 @@ assert lib.assertMsg (
   && lib.hasInfix "-rd Text=yes" optT.buildPhase
   && !(lib.hasInfix "-rd Off" optT.buildPhase)
 ) "false filler options reach the fill script";
+assert lib.assertMsg (lib.hasInfix "-rd Metal2_ignore_active=true" t.buildPhase)
+  "the filler options of the fab do not reach the fill script";
+assert lib.assertMsg (
+  let
+    v = asix.mkVerify { tapeout = t; };
+  in
+  lib.hasInfix "-drc-gds/" v.nodes."drc-klayout-metal2".buildPhase
+  && !(lib.hasInfix "-drc-gds/" v.nodes."xor-top".buildPhase)
+) "the DRC nodes do not read the GDS with the layer map of the fab";
 assert lib.assertMsg (
   let
     v = asix.mkVerify {

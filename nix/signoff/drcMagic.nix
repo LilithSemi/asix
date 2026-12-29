@@ -1,5 +1,6 @@
 # Full-chip Magic DRC on the final GDS.
 {
+  lib,
   mkCheck,
   callPackage,
 }:
@@ -8,6 +9,7 @@
   pdk,
   gds,
   topCell,
+  flatglob ? [ ],
 }:
 let
   magic = callPackage ./magic.nix { } { inherit pdk; };
@@ -31,6 +33,7 @@ mkCheck {
         CURRENT_GDS = gds;
         MAGIC_DRC_MAGLEFS = "$MAGLEFS";
         MAGIC_DRC_PATHS = "$MAGPATHS";
+        MAGIC_GDS_FLATGLOB = lib.concatStringsSep " " flatglob;
       };
     }}
     if [ ! -s reports/drc.magic.rpt ]; then

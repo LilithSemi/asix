@@ -124,6 +124,37 @@ in
         name = "MetalTop";
       }
     ];
+    # From the project template: Metal2 fill ignores Metal1 and Metal3, else a sparse die stays below
+    # the 30% Metal2 density. The precheck moves the dummy metal to active metal.
+    klayoutFillerOptions.Metal2_ignore_active = true;
+    # The precheck reads the dummy poly and metal as the active layers before its checks.
+    drcLayerMap =
+      map
+        (layer: {
+          from = {
+            inherit layer;
+            datatype = 4;
+          };
+          to = {
+            inherit layer;
+            datatype = 0;
+          };
+        })
+        [
+          30
+          34
+          36
+          42
+          46
+          81
+        ];
+    # The precheck flattens the fill cells on read, so Magic sees the dummy poly in the same cell as its COMP fill.
+    magicGdsFlatglob = [
+      "COMP_FILL"
+      "COMP_fill_cell"
+      "POLY2_FILL"
+      "Poly2_fill_cell"
+    ];
     # The wafer.space precheck runs the KLayout deck as "all,-antenna,-density,-cup".
     klayoutDrcExclude = [ "cup" ];
     # The wafer.space precheck runs no LVS and the submission text only recommends signoff checks.

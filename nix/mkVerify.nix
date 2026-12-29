@@ -54,6 +54,22 @@ let
 
   common = callPackage ./signoff/common.nix { };
 
+  drcLayerMap = if fab == null then [ ] else fab.drcLayerMap or [ ];
+  drcGds =
+    if drcLayerMap == [ ] then
+      gds
+    else
+      "${
+        callPackage ./signoff/drcLayerMap.nix { inherit common; } {
+          name = "${name}-drc-gds";
+          inherit gds topCell;
+          layerMap = drcLayerMap;
+        }
+      }/${topCell}.gds";
+  drcArgs = nodeArgs // {
+    gds = drcGds;
+  };
+
   gdsNodes = {
     "gds-check" = callPackage ./signoff/gdsCheck.nix {
       inherit mkCheck common gds;
@@ -68,17 +84,21 @@ let
   drcNodes =
     lib.optionalAttrs (lib.elem "klayout" drc) (
       callPackage ./signoff/drcKlayout.nix { inherit mkCheck common; } (
-        nodeArgs // { exclude = klayoutDrcExclude; }
+        drcArgs // { exclude = klayoutDrcExclude; }
       )
     )
     // lib.optionalAttrs (lib.elem "magic" drc) {
       "drc-magic" = callPackage ./signoff/drcMagic.nix { inherit mkCheck; } (
-        nodeArgs // { name = "${name}-drc-magic"; }
+        drcArgs
+        // {
+          name = "${name}-drc-magic";
+          flatglob = if fab == null then [ ] else fab.magicGdsFlatglob or [ ];
+        }
       );
     };
 
   # Built when the PDK lists antenna or density deck tags. They gate like DRC.
-  adAll = callPackage ./signoff/antennaDensityKlayout.nix { inherit mkCheck common; } nodeArgs;
+  adAll = callPackage ./signoff/antennaDensityKlayout.nix { inherit mkCheck common; } drcArgs;
   # The fab list can name the antenna and density decks too. A fab that adds fill after its
   # precheck excludes density.
   antennaNodes = lib.optionalAttrs (lib.elem "klayout" drc) (
