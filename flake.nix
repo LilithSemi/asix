@@ -50,6 +50,7 @@
         // {
           gf180mcu-pdk = final.callPackage ./pkgs/gf180mcu-pdk { };
           sky130-pdk = final.callPackage ./pkgs/sky130-pdk { };
+          asap7-pdk = final.callPackage ./pkgs/asap7-pdk { };
           asix = final.callPackages ./nix { };
         };
 
@@ -116,6 +117,7 @@
         { pkgs, ... }:
         {
           inherit (pkgs)
+            asap7-pdk
             gf180mcu-pdk
             sky130-pdk
             ;
